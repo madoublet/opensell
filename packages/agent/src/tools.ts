@@ -9,6 +9,9 @@ import {
   BrandSettingsPatchSchema,
   CartSettingsPatchSchema,
   SiteFormDefSchema,
+  addToCustomers,
+  MAX_PRODUCT_FEATURES,
+  MAX_PRODUCT_IMAGES,
   type BrandSettingsStore,
   type CartSettingsStore,
   type FormsRepo,
@@ -17,27 +20,27 @@ import {
   type Block,
   type CommerceProvider,
   type ContentProvider,
-} from "@storerig/data";
+} from "@opensell/data";
 import type { ImageGenerator } from "./providers/openrouter-image.ts";
-import { defineTool, type AgentTool, type ModelProvider } from "./types.ts";
+import { defineTool, type AgentTool, type ImageAttachment, type ModelProvider } from "./types.ts";
 
 export interface StoreToolDeps {
   commerce: CommerceProvider | null; // null until Stripe is configured
   content: ContentProvider;
   apps: AppsRepo;
-  cart: CartSettingsStore | null; // null when the site has no StoreRig cart (connected sites)
-  forms: FormsRepo | null; // null when the site can't host StoreRig forms (connected sites)
-  themes: ThemeSwitcher | null; // null when the site isn't StoreRig-managed
+  cart: CartSettingsStore | null; // null when the site has no Open Sell cart (connected sites)
+  forms: FormsRepo | null; // null when the site can't host Open Sell forms (connected sites)
+  themes: ThemeSwitcher | null; // null when the site isn't Open Sell-managed
   images: ImageStudio | null; // the Designer agent; null when no image model is configured
-  builder: { provider: ModelProvider; system: string } | null; // the Builder agent for big jobs
-  styles: SiteStyler | null; // custom CSS + markup inspection; null when the site isn't StoreRig-managed
-  brand: BrandSettingsStore | null; // brand colours over the theme; null when the site isn't StoreRig-managed
+  builder: { provider: ModelProvider; system: string; images?: ImageAttachment[] } | null; // the Builder agent for big jobs (plus this turn's images)
+  styles: SiteStyler | null; // custom CSS + markup inspection; null when the site isn't Open Sell-managed
+  brand: BrandSettingsStore | null; // brand colours over the theme; null when the site isn't Open Sell-managed
 }
 
 /** The site's custom stylesheet and a way to see rendered markup, implemented by the harness. */
 export interface SiteStyler {
-  get(): string;
-  set(css: string): { bytes: number };
+  get(): Promise<string>;
+  set(css: string): Promise<{ bytes: number }>;
   inspect(path: string, section?: string): Promise<unknown>;
 }
 
@@ -51,11 +54,11 @@ export interface ImageStudio {
   prepareLogo?(data: Uint8Array): Promise<{ data: Uint8Array; mimeType: string }>;
 }
 
-/** Site look switching, implemented by the harness (themes live on disk next to it). */
+/** Site look switching, implemented by the harness (themes ship with it; the choice lives in the site). */
 export interface ThemeSwitcher {
   list(): { id: string; name: string; description: string }[];
-  current(): string | null;
-  apply(id: string): { id: string; name: string };
+  current(): Promise<string | null>;
+  apply(id: string): Promise<{ id: string; name: string }>;
 }
 
 /** Tools backed by the data layer. Every capability the agent has comes from here. */
@@ -70,6 +73,7 @@ export function storeTools(deps: StoreToolDeps): AgentTool[] {
     ...(deps.styles ? styleTools(deps.styles) : []),
     ...(deps.brand ? brandTools(deps.brand) : []),
     ...appTools(deps.apps),
+    ...(deps.commerce ? customerTools(deps.commerce, deps.apps) : []),
   ];
   // The Builder works with every tool except handing off to itself.
   return deps.builder ? [...tools, builderTool(deps.builder, tools)] : tools;
@@ -121,7 +125,7 @@ function designerTool(studio: ImageStudio, commerce: CommerceProvider | null): A
       }
       let usedAsLogo = false;
       if (i.use_as_logo) {
-        if (!studio.setLogo) throw new Error("This site can't take a logo from StoreRig");
+        if (!studio.setLogo) throw new Error("This site can't take a logo from Open Sell");
         await studio.setLogo(uploaded, i.alt);
         usedAsLogo = true;
       }
@@ -165,7 +169,7 @@ function styleTools(styles: SiteStyler): AgentTool[] {
       name: "get_site_styles",
       description: "Read the site's custom stylesheet: CSS applied on top of whichever theme is active.",
       input: z.object({}),
-      run: async () => ({ css: styles.get() || "/* empty */" }),
+      run: async () => ({ css: (await styles.get()) || "/* empty */" }),
     }),
     defineTool({
       name: "update_site_styles",
@@ -183,7 +187,7 @@ How to target things reliably:
   ];
 }
 
-function builderTool(builder: { provider: ModelProvider; system: string }, tools: AgentTool[]): AgentTool {
+function builderTool(builder: { provider: ModelProvider; system: string; images?: ImageAttachment[] }, tools: AgentTool[]): AgentTool {
   return defineTool({
     name: "ask_builder",
     description: `Hand a big, multi-step job to the Builder (a stronger, pricier model: ${builder.provider.model}). Use it for work like rewriting the whole website, building several apps at once or a full store setup; do small edits yourself. Give a complete brief: what the merchant wants, the facts you know, and any decisions already made. The Builder has all your tools except this one and reports back what it did.`,
@@ -195,6 +199,7 @@ function builderTool(builder: { provider: ModelProvider; system: string }, tools
           system: builder.system,
           transcript: [],
           message: i.task,
+          images: builder.images, // anything the merchant showed in this message (a screenshot to match, a sketch)
           tools,
           onEvent: (e) =>
             ctx?.emit?.(
@@ -213,24 +218,50 @@ function builderTool(builder: { provider: ModelProvider; system: string }, tools
   });
 }
 
+const productOptions = z
+  .array(z.object({ name: z.string().min(1).max(30), values: z.array(z.string().min(1).max(40)).min(1).max(30) }))
+  .max(3)
+  .describe("Variant options, e.g. [{ name: 'Size', values: ['9','10','11'] }, { name: 'Color', values: ['White','Black'] }]");
+const productVariants = z
+  .array(
+    z.object({
+      options: z.record(z.string(), z.string()).describe("One value per option, e.g. { Size: '10', Color: 'White' }"),
+      unit_amount: z.number().int().nonnegative().describe("This variant's price in minor units"),
+      image: z.url().optional().describe("A photo of this variant"),
+      stock: z.number().int().min(0).optional().describe("Units on hand, when the product tracks inventory"),
+    }),
+  )
+  .max(100)
+  .describe("The combinations to sell. Omit (when creating) to sell every combination at unit_amount");
+const productExtras = {
+  images: z.array(z.url()).max(MAX_PRODUCT_IMAGES).optional().describe("Up to 8 public image URLs; the first is the main photo. Replaces the current images"),
+  features: z.array(z.string().min(1).max(80)).max(MAX_PRODUCT_FEATURES).optional().describe("Short selling points shown on the product page (up to 15)"),
+  shippable: z.boolean().optional().describe("Physical goods that ship"),
+  track_inventory: z.boolean().optional().describe("Keep stock counts (in Stripe); sold-out items can't be bought and orders reduce stock"),
+  stock: z.number().int().min(0).optional().describe("Units on hand for a product without variants (variants set their own stock)"),
+};
+
 function commerceTools(commerce: CommerceProvider): AgentTool[] {
   return [
     defineTool({
       name: "list_products",
-      description: "List the store's active products with prices (in minor units, e.g. cents) and checkout links.",
+      description: "List the store's active products with prices (in minor units, e.g. cents), images, features, variants (each with its own price) and checkout links.",
       input: z.object({}),
       run: () => commerce.listProducts(),
     }),
     defineTool({
       name: "create_product",
       description:
-        "Create a product with a single price: one-time, or a subscription when `interval` is set (charged every month, year…). Anything sold as a subscription or membership must have an interval. Confirm the name, price and billing with the merchant if unclear.",
+        "Create a product: one-time, or a subscription when `interval` is set (charged every month, year…). Anything sold as a subscription or membership must have an interval. For sizes, colours and similar choices give `options` (and optionally `variants` with per-variant prices); each variant becomes its own Stripe price. Confirm the name, price and billing with the merchant if unclear.",
       input: z.object({
         name: z.string().min(1),
         description: z.string().optional(),
-        unit_amount: z.number().int().positive().describe("Price in minor units, e.g. 2500 for $25.00"),
+        unit_amount: z.number().int().positive().describe("Price in minor units, e.g. 2500 for $25.00 (the default for variants)"),
         currency: z.string().length(3).default("usd").describe("ISO 4217 code, lowercase"),
         interval: z.enum(["day", "week", "month", "year"]).optional().describe("Billing interval for a subscription; omit for a one-time price"),
+        ...productExtras,
+        options: productOptions.optional(),
+        variants: productVariants.optional(),
       }),
       run: (i) =>
         commerce.createProduct({
@@ -239,12 +270,19 @@ function commerceTools(commerce: CommerceProvider): AgentTool[] {
           unitAmount: i.unit_amount,
           currency: i.currency.toLowerCase(),
           interval: i.interval,
+          images: i.images,
+          features: i.features,
+          shippable: i.shippable,
+          trackInventory: i.track_inventory,
+          stock: i.stock,
+          options: i.options,
+          variants: i.variants?.map((v) => ({ options: v.options, unitAmount: v.unit_amount, image: v.image, stock: v.stock })),
         }),
     }),
     defineTool({
       name: "update_product",
       description:
-        "Change a product's name, description, price or billing, or archive it (hide it from sale; history is kept). `interval` turns it into a subscription (or \"one_time\" back into a single payment). A new price or billing becomes the product's price; existing checkout links keep their old price, so make a new link after changing it. Confirm before archiving.",
+        "Change a product's name, description, price or billing, images, features or variants, or archive it (hide it from sale; history is kept). `interval` turns it into a subscription (or \"one_time\" back into a single payment). A new price or billing becomes the product's price (for every variant, when it has them); existing checkout links keep their old price, so make a new link after changing it. To change variants send `options` and the full list of `variants` to sell (unchanged ones keep their prices; ones left out stop selling); `options: []` removes variants. Confirm before archiving.",
       input: z.object({
         product_id: z.string(),
         name: z.string().min(1).optional(),
@@ -252,6 +290,9 @@ function commerceTools(commerce: CommerceProvider): AgentTool[] {
         unit_amount: z.number().int().positive().optional().describe("New price in minor units, e.g. 1800 for $18.00"),
         interval: z.enum(["one_time", "day", "week", "month", "year"]).optional().describe("New billing: a subscription interval, or one_time"),
         archived: z.boolean().optional().describe("true archives the product"),
+        ...productExtras,
+        options: productOptions.optional(),
+        variants: productVariants.optional(),
       }),
       run: (i) =>
         commerce.updateProduct(i.product_id, {
@@ -260,7 +301,24 @@ function commerceTools(commerce: CommerceProvider): AgentTool[] {
           unitAmount: i.unit_amount,
           interval: i.interval === undefined ? undefined : i.interval === "one_time" ? null : i.interval,
           active: i.archived === undefined ? undefined : !i.archived,
+          images: i.images,
+          features: i.features,
+          shippable: i.shippable,
+          trackInventory: i.track_inventory,
+          stock: i.stock,
+          options: i.options,
+          variants: i.variants?.map((v) => ({ options: v.options, unitAmount: v.unit_amount, image: v.image, stock: v.stock })),
         }),
+    }),
+    defineTool({
+      name: "set_stock",
+      description:
+        "Set units on hand for a product (or one of its variants, by its price id from list_products) that tracks inventory. Use it for restocks and stock counts. Orders reduce stock automatically.",
+      input: z.object({ price_id: z.string().describe("The product's price id, or a variant's priceId"), stock: z.number().int().min(0) }),
+      run: async (i) => {
+        await commerce.setStock(i.price_id, i.stock);
+        return { stock: i.stock };
+      },
     }),
     defineTool({
       name: "create_checkout_link",
@@ -404,7 +462,7 @@ function themeTools(themes: ThemeSwitcher): AgentTool[] {
       name: "list_themes",
       description: "List the website themes (overall look: colours, fonts, shapes) and which one is active.",
       input: z.object({}),
-      run: async () => ({ current: themes.current(), themes: themes.list() }),
+      run: async () => ({ current: await themes.current(), themes: themes.list() }),
     }),
     defineTool({
       name: "apply_theme",
@@ -426,17 +484,50 @@ function formTools(forms: FormsRepo): AgentTool[] {
     defineTool({
       name: "save_site_form",
       description:
-        "Create or update a website form that saves each submission as a record in a custom app (e.g. drop sign-ups into Registrations). Visitors can only fill the listed fields; `fixed` values are set on every submission and can't be changed by visitors (use them for status and which drop it's for). The form must ask for or fix every required field. Then show it on a page with add_page_block, block_type \"storerig_form\", fields { headline, form: <form id>, body }.",
+        "Create or update a website form that saves each submission as a record in a custom app (e.g. drop sign-ups into Registrations). Visitors can only fill the listed fields; `fixed` values are set on every submission and can't be changed by visitors (use them for status and which drop it's for). The form must ask for or fix every required field. Then show it on a page with add_page_block, block_type \"opensell_form\", fields { headline, form: <form id>, body }.",
       input: SiteFormDefSchema,
       run: (def) => forms.save(def),
     }),
     defineTool({
       name: "delete_site_form",
-      description: "Delete a website form. Remove its storerig_form block from pages too. Confirm first.",
+      description: "Delete a website form. Remove its opensell_form block from pages too. Confirm first.",
       input: z.object({ id: z.string() }),
       run: async (i) => {
         await forms.delete(i.id);
         return { deleted: true };
+      },
+    }),
+  ];
+}
+
+function customerTools(commerce: CommerceProvider, apps: AppsRepo): AgentTool[] {
+  return [
+    defineTool({
+      name: "list_customers",
+      description: "List the store's customers (kept in Stripe), newest first, or search by name or email. Includes where each came from and whether they agreed to marketing email.",
+      input: z.object({ query: z.string().optional(), limit: z.number().int().min(1).max(100).default(25) }),
+      run: (i) => commerce.listCustomers({ query: i.query, limit: i.limit }),
+    }),
+    defineTool({
+      name: "get_customer",
+      description: "One customer's details with their orders and subscriptions. Pass their id or email.",
+      input: z.object({ customer: z.string() }),
+      run: async (i) => {
+        const c = i.customer.includes("@") ? await commerce.findCustomerByEmail(i.customer) : await commerce.getCustomer(i.customer);
+        if (!c) throw new Error(`No customer "${i.customer}"`);
+        const [orders, subscriptions] = await Promise.all([commerce.listCustomerOrders(c.id), commerce.listCustomerSubscriptions(c.id)]);
+        return { ...c, orders, subscriptions };
+      },
+    }),
+    defineTool({
+      name: "add_records_to_customers",
+      description:
+        "Add people from an app (registrations, bookings, sign-ups…) to the store's customers in Stripe, matched by email so nobody is duplicated. The app needs an email field. Give ids, or all: true for every unarchived record. Website forms already do this automatically for each sign-up. Never marks anyone as agreeing to marketing.",
+      input: z.object({ app: z.string(), ids: z.array(z.string()).optional(), all: z.boolean().optional() }),
+      run: async (i) => {
+        if (!i.ids && !i.all) throw new Error("Say which records: ids, or all: true");
+        const records = (await apps.listRecords(i.app, { archived: "all", limit: 5000 })).filter((r) => (i.ids ? i.ids.includes(r.id) : !r.archivedAt));
+        return addToCustomers({ commerce, apps }, i.app, records);
       },
     }),
   ];
@@ -479,9 +570,28 @@ function appTools(apps: AppsRepo): AgentTool[] {
     }),
     defineTool({
       name: "list_records",
-      description: "List records in an app, newest first.",
-      input: z.object({ app: z.string(), limit: z.number().int().min(1).max(500).default(100) }),
-      run: (i) => apps.listRecords(i.app, { limit: i.limit }),
+      description: "List records in an app, newest first. Archived records are left out unless `archived` is true.",
+      input: z.object({ app: z.string(), limit: z.number().int().min(1).max(500).default(100), archived: z.boolean().default(false) }),
+      run: (i) => apps.listRecords(i.app, { limit: i.limit, archived: i.archived }),
+    }),
+    defineTool({
+      name: "archive_records",
+      description:
+        "Archive records in bulk: they disappear from the app's screen and counts but are kept and can be restored. Prefer this to deleting (e.g. clearing out last week's registrations). Give ids, or a filter: older_than_days and/or where (exact field values); all: true archives every record. Set restore: true to bring archived records back. Tell the merchant how many changed.",
+      input: z.object({
+        app: z.string(),
+        ids: z.array(z.string()).optional(),
+        older_than_days: z.number().min(0).optional().describe("Records created more than this many days ago"),
+        where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("Field slug → exact value, e.g. { reg_status: 'Not selected' }"),
+        all: z.boolean().optional().describe("Required to archive every record when no ids or filter are given"),
+        restore: z.boolean().default(false),
+      }),
+      run: async (i) => {
+        const filter = { ids: i.ids, olderThanDays: i.older_than_days, where: i.where };
+        if (!i.ids && i.older_than_days === undefined && !i.where && !i.all) throw new Error("Say which records: ids, older_than_days, where, or all: true");
+        const changed = await apps.archiveRecords(i.app, filter, !i.restore);
+        return { [i.restore ? "restored" : "archived"]: changed };
+      },
     }),
     defineTool({
       name: "add_record",

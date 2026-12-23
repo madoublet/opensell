@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AppsRepo, migrate, openSqlite, type CommerceProvider, type ContentProvider, type ProductUpdate } from "@storerig/data";
+import { AppsRepo, migrate, openSqlite, type CommerceProvider, type ContentProvider, type ProductUpdate } from "@opensell/data";
 import type { ImageGenerator } from "./providers/openrouter-image.ts";
 import { storeTools, type ImageStudio } from "./tools.ts";
 import type { ModelProvider, TurnEvent, TurnInput } from "./types.ts";

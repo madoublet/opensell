@@ -1,5 +1,5 @@
 /**
- * Content provider contract. EmDash owns site content (pages, media); StoreRig
+ * Content provider contract. EmDash owns site content (pages, media); Open Sell
  * either deploys its own EmDash instance or connects to an existing one.
  *
  * Pages are made of typed blocks (hero, features, call to action…). Each block

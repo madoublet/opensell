@@ -1,4 +1,4 @@
-import type { FieldDef, RecordValue } from "@storerig/data";
+import type { FieldDef, RecordValue } from "@opensell/data";
 import { money } from "../../lib/client.ts";
 
 export function formatValue(field: FieldDef | undefined, value: RecordValue | undefined, currency = "usd"): string {

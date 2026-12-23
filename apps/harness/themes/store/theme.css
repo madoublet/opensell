@@ -1,13 +1,13 @@
 /*
-  StoreRig "Store" theme: clean, minimal retail look layered on the EmDash marketing
-  template's tokens (see tokens.css for every token and its default). StoreRig serves the active
+  Open Sell "Store" theme: clean, minimal retail look layered on the EmDash marketing
+  template's tokens (see tokens.css for every token and its default). Open Sell serves the active
   theme's stylesheet with every page (see the kit's middleware).
 
   Look: white canvas, near-black ink and buttons, neutral greys, tight sans headlines
   (Geist, loaded in astro.config.mjs as --font-display), modest radii, flat panels.
 */
 :root {
-  /* Typefaces (loaded from Google Fonts by StoreRig alongside this stylesheet) */
+  /* Typefaces (loaded from Google Fonts by Open Sell alongside this stylesheet) */
   --font-body: "Inter", system-ui, sans-serif;
   --font-display: "Geist", sans-serif;
   --font-heading: var(--font-body);

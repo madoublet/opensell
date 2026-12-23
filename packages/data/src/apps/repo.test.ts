@@ -54,6 +54,29 @@ describe("AppsRepo", () => {
     expect(await apps.listRecords("bookings")).toEqual([]);
   });
 
+  it("deletes an app with its records, and the slug can be reused", async () => {
+    await apps.create(bookings);
+    await apps.createRecord("bookings", { client: "Ella B.", starts_at: "2026-03-02T10:00:00Z" });
+    await apps.delete("bookings");
+    expect(await apps.list()).toEqual([]);
+    await expect(apps.listRecords("bookings")).rejects.toThrow();
+    await apps.create(bookings);
+    expect(await apps.listRecords("bookings")).toEqual([]);
+  });
+
+  it("archives and restores records by filter, hiding archived ones from lists", async () => {
+    await apps.create(bookings);
+    const a = await apps.createRecord("bookings", { client: "A", starts_at: "2026-03-02T10:00:00Z", stylist: "Isla" });
+    const b = await apps.createRecord("bookings", { client: "B", starts_at: "2026-03-02T11:00:00Z", stylist: "Ben" });
+    expect(await apps.archiveRecords("bookings", { where: { stylist: "Isla" } })).toBe(1);
+    expect((await apps.listRecords("bookings")).map((r) => r.id)).toEqual([b.id]);
+    expect((await apps.listRecords("bookings", { archived: true }))[0]).toMatchObject({ id: a.id, archivedAt: expect.any(String) });
+    expect(await apps.archiveRecords("bookings", { olderThanDays: 1 })).toBe(0); // both were just created
+    expect(await apps.archiveRecords("bookings", { ids: [a.id] }, false)).toBe(1);
+    expect(await apps.listRecords("bookings")).toHaveLength(2);
+    await expect(apps.archiveRecords("bookings", { where: { nope: "x" } })).rejects.toThrow('no field "nope"');
+  });
+
   it("validates record values against the fields", async () => {
     await apps.create(bookings);
     const at = "2026-12-22T10:00:00Z";

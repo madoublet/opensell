@@ -1,5 +1,5 @@
 {
-  "name": "@storerig/agent",
+  "name": "@opensell/agent",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
-    "@storerig/data": "workspace:*",
+    "@opensell/data": "workspace:*",
     "zod": "^4.6.7"
   }
 }

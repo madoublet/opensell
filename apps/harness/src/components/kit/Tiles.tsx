@@ -1,4 +1,4 @@
-import type { AppDef, AppRecord } from "@storerig/data";
+import type { AppDef, AppRecord } from "@opensell/data";
 import { formatValue, localDate, localDateOf } from "./format.ts";
 
 export function Tiles({ app, records }: { app: AppDef; records: AppRecord[] }) {

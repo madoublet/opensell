@@ -1,7 +1,9 @@
-import type { AppDef, AppRecord } from "@storerig/data";
+import type { AppDef, AppRecord } from "@opensell/data";
 import { formatValue } from "./format.ts";
+import type { Selection } from "./selection.ts";
 
-export function KanbanView(props: { app: AppDef; records: AppRecord[]; onOpen: (r: AppRecord) => void }) {
+export function KanbanView(props: { app: AppDef; records: AppRecord[]; onOpen: (r: AppRecord) => void; selection?: Selection }) {
+  const sel = props.selection;
   const { app } = props;
   if (app.view.type !== "kanban") return null;
   const view = app.view;
@@ -20,10 +22,13 @@ export function KanbanView(props: { app: AppDef; records: AppRecord[]; onOpen: (
               {col || "No status"} <span className="muted">{items.length}</span>
             </h3>
             {items.map((r) => (
-              <button key={r.id} className="event" onClick={() => props.onOpen(r)}>
-                <strong>{String(r.values[view.titleField] ?? "Untitled")}</strong>
-                {subtitle && <span>{formatValue(subtitle, r.values[subtitle.slug])}</span>}
-              </button>
+              <div key={r.id} className={`kanban-card${sel?.has(r.id) ? " is-selected" : ""}${sel?.size ? " is-selecting" : ""}`}>
+                <button className="event" onClick={() => props.onOpen(r)}>
+                  <strong>{String(r.values[view.titleField] ?? "Untitled")}</strong>
+                  {subtitle && <span>{formatValue(subtitle, r.values[subtitle.slug])}</span>}
+                </button>
+                {sel && <input type="checkbox" className="kanban-card__check" aria-label="Select" checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} />}
+              </div>
             ))}
           </section>
         );

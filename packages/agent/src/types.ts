@@ -49,11 +49,22 @@ export type TurnEvent =
   /** A teammate (designer, builder) starting or finishing work, so the UI can show it as active. */
   | { type: "activity"; agent: string; state: "start" | "end" };
 
+/** An image the merchant pasted or uploaded (a screenshot, a sketch, a design to copy). */
+export interface ImageAttachment {
+  mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  data: string; // base64, no data: prefix
+}
+
+/** Images older than this many image-bearing messages are dropped from the transcript, so long chats don't keep paying for them. */
+export const KEEP_RECENT_IMAGE_MESSAGES = 2;
+
 export interface TurnInput {
   system: string;
   /** Provider-native transcript from the previous turn; empty for a new session. */
   transcript: unknown[];
   message: string;
+  /** Images sent with this message. */
+  images?: ImageAttachment[];
   tools: AgentTool[];
   onEvent?: (event: TurnEvent) => void;
 }

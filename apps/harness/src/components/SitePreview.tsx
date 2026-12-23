@@ -6,7 +6,7 @@ const widths: Record<Device, string> = { desktop: "100%", tablet: "820px", phone
 
 /**
  * Full-screen live preview of the website, optionally in a theme that isn't applied yet
- * (?sr_theme=<id>, which the site's StoreRig middleware honours). Esc closes.
+ * (?os_theme=<id>, which the site's Open Sell middleware honours). Esc closes.
  */
 export function SitePreview(props: {
   siteUrl: string;
@@ -17,7 +17,7 @@ export function SitePreview(props: {
   const dialog = useRef<HTMLDialogElement>(null);
   const [device, setDevice] = useState<Device>("desktop");
   const [loading, setLoading] = useState(true);
-  const src = props.theme ? `${props.siteUrl}/?sr_theme=${encodeURIComponent(props.theme.id)}` : props.siteUrl;
+  const src = props.theme ? `${props.siteUrl}/?os_theme=${encodeURIComponent(props.theme.id)}` : props.siteUrl;
 
   useEffect(() => {
     dialog.current?.showModal();

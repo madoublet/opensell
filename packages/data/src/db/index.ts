@@ -91,6 +91,39 @@ const migrations: Record<string, Migration> = {
       await db.schema.alterTable("ai_usage").addColumn("agent", "text", (c) => c.notNull().defaultTo("assistant")).execute();
     },
   },
+  "0005_checkpoints": {
+    async up(db) {
+      // The state before each change (agent turn, settings save, undo), for undo and history.
+      await db.schema
+        .createTable("checkpoints")
+        .addColumn("id", "text", (c) => c.primaryKey())
+        .addColumn("created_at", "text", (c) => c.notNull())
+        .addColumn("label", "text", (c) => c.notNull())
+        .addColumn("source", "text", (c) => c.notNull()) // agent | settings | undo
+        .addColumn("session_id", "text")
+        .addColumn("snapshot", "text", (c) => c.notNull()) // JSON: state before the change
+        .addColumn("changes", "text") // JSON: what the change touched (null while it's running)
+        .addColumn("external", "text") // JSON: changes outside the site that undo can't reverse
+        .addColumn("undoes", "text") // for an undo: the checkpoint it reverted
+        .addColumn("undone_by", "text") // set when this change has been undone
+        .execute();
+      await db.schema.createIndex("checkpoints_created").on("checkpoints").column("created_at").execute();
+    },
+  },
+  "0006_app_archive_and_customers": {
+    async up(db) {
+      // Every app table gets two system columns: when a record was archived, and the
+      // commerce customer (e.g. Stripe cus_…) it was added to. New apps get them on creation.
+      const apps = await db.selectFrom("custom_apps").select("slug").execute();
+      const tables = new Map((await db.introspection.getTables()).map((t) => [t.name, new Set(t.columns.map((c) => c.name))]));
+      for (const { slug } of apps) {
+        const cols = tables.get(`app_${slug}`);
+        if (!cols) continue;
+        if (!cols.has("archived_at")) await db.schema.alterTable(`app_${slug}`).addColumn("archived_at", "text").execute();
+        if (!cols.has("customer_id")) await db.schema.alterTable(`app_${slug}`).addColumn("customer_id", "text").execute();
+      }
+    },
+  },
 };
 
 export async function migrate(db: Db): Promise<void> {

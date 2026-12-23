@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /**
  * Custom apps ("Bookings", "Clients", …) are defined as data, not code: the agent
- * writes an AppDef, StoreRig creates a table for it, and the harness renders it
+ * writes an AppDef, Open Sell creates a table for it, and the harness renders it
  * from a fixed component kit (tiles + table / calendar / kanban).
  *
  * Field naming follows EmDash collections (slug, label, type, widget, options,
@@ -21,7 +21,7 @@ export const APP_ICONS = ["calendar", "people", "list", "box", "tag", "star"] as
 
 /** System columns on every app table, plus EmDash's reserved field slugs. */
 const RESERVED_SLUGS = new Set([
-  "id", "created_at", "updated_at", "slug", "status", "author_id", "primary_byline_id", "published_at",
+  "id", "created_at", "updated_at", "archived_at", "customer_id", "slug", "status", "author_id", "primary_byline_id", "published_at",
   "scheduled_at", "deleted_at", "version", "live_revision_id", "draft_revision_id", "terms", "bylines", "byline",
   "locale", "translation_group",
 ]);

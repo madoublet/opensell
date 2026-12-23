@@ -1,33 +1,31 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import type { SiteConfig } from "@opensell/data";
 
 const MAX_CSS = 40_000;
 
 /**
- * The managed site's custom stylesheet (public/storerig/custom.css), which the site's
- * StoreRig middleware links after the active theme, so its rules win and apply to every
- * theme. Plus a markup inspector so the agent can see what a page renders before
- * writing selectors.
+ * The managed site's custom stylesheet (the "custom.css" site setting), which the site's
+ * Open Sell middleware links after the active theme and brand colours, so its rules win and
+ * apply to every theme. Plus a markup inspector so the agent can see what a page renders
+ * before writing selectors.
  */
 export class SiteStyles {
-  private file: string;
+  private config: SiteConfig;
   private siteUrl: string;
 
-  constructor(siteDir: string, siteUrl: string) {
-    this.file = join(siteDir, "public/storerig/custom.css");
+  constructor(config: SiteConfig, siteUrl: string) {
+    this.config = config;
     this.siteUrl = siteUrl.replace(/\/+$/, "");
   }
 
-  get(): string {
-    return existsSync(this.file) ? readFileSync(this.file, "utf8") : "";
+  async get(): Promise<string> {
+    return (await this.config.get(["custom.css"]))["custom.css"] ?? "";
   }
 
   /** Replaces the custom stylesheet. Live on the next page load. */
-  set(css: string): { bytes: number } {
+  async set(css: string): Promise<{ bytes: number }> {
     const problems = validateCss(css);
     if (problems.length) throw new Error(problems.join("; "));
-    mkdirSync(dirname(this.file), { recursive: true });
-    writeFileSync(this.file, css.trim() + "\n");
+    await this.config.set({ "custom.css": css.trim() ? css.trim() + "\n" : null });
     return { bytes: Buffer.byteLength(css) };
   }
 

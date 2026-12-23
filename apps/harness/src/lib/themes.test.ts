@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { googleFontsUrl, listThemes, publishThemes } from "./themes.ts";
+import { MemorySiteConfig } from "@opensell/data";
+import { describe, expect, it, vi } from "vitest";
+import { applyTheme, currentTheme, googleFontsUrl, listThemes, publishThemes } from "./themes.ts";
 
 const themesDir = new URL("../../themes", import.meta.url).pathname;
 
@@ -26,12 +26,22 @@ describe("themes", () => {
     expect(url).toMatch(/&display=swap$/);
   });
 
-  it("publishes every theme into the site with a manifest for the middleware", () => {
-    const site = mkdtempSync(join(tmpdir(), "sr-site-"));
-    publishThemes(site, themesDir);
-    const manifest = JSON.parse(readFileSync(join(site, "public/storerig/themes/manifest.json"), "utf8"));
+  it("publishes every theme into the site's settings, writing only what changed", async () => {
+    const config = new MemorySiteConfig();
+    await publishThemes(config, themesDir);
+    const manifest = JSON.parse(config.values.get("themes")!);
     expect(Object.keys(manifest)).toEqual(expect.arrayContaining(["store", "bold", "boutique"]));
-    expect(manifest.bold).toMatchObject({ name: "Bold", css: "/storerig/themes/bold.css" });
-    expect(existsSync(join(site, "public/storerig/themes/bold.css"))).toBe(true);
+    expect(manifest.bold).toMatchObject({ name: "Bold", fonts: expect.stringContaining("fonts.googleapis.com") });
+    expect(config.values.get("theme-css:bold")).toContain("--font-display");
+    const set = vi.spyOn(config, "set");
+    await publishThemes(config, themesDir);
+    expect(set).toHaveBeenCalledWith({});
+  });
+
+  it("switches themes and rejects unknown ones", async () => {
+    const config = new MemorySiteConfig();
+    expect((await applyTheme(config, themesDir, "bold")).name).toBe("Bold");
+    expect(await currentTheme(config)).toBe("bold");
+    await expect(applyTheme(config, themesDir, "nope")).rejects.toThrow("No theme");
   });
 });

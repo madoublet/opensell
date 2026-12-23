@@ -1,6 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
 import { z } from "zod";
+import type { SiteConfig } from "./site-config.ts";
 
 const Color = z
   .string()
@@ -9,8 +8,8 @@ const Color = z
 
 /**
  * Brand overrides layered on whichever theme is active: colours and corner rounding.
- * Saved as JSON in the managed site (src/storerig/brand.json) and compiled to
- * public/storerig/brand.css, which the site's middleware links after the theme.
+ * Saved as JSON in the managed site (src/opensell/brand.json) and compiled to
+ * public/opensell/brand.css, which the site's middleware links after the theme.
  * null means "use the theme's value".
  */
 export const BrandSettingsSchema = z.object({
@@ -34,37 +33,31 @@ export const BrandSettingsPatchSchema = z.object({
 });
 export type BrandSettingsPatch = z.infer<typeof BrandSettingsPatchSchema>;
 
+/** Brand colour overrides, kept in the site's Open Sell settings: "brand" (the values) and "brand.css" (what the site links). */
 export class BrandSettingsStore {
-  private jsonPath: string;
-  private cssPath: string;
+  private config: SiteConfig;
 
-  constructor(paths: { json: string; css: string }) {
-    this.jsonPath = paths.json;
-    this.cssPath = paths.css;
+  constructor(config: SiteConfig) {
+    this.config = config;
   }
 
-  get(): BrandSettings {
+  async get(): Promise<BrandSettings> {
+    const { brand } = await this.config.get(["brand"]);
     let saved: unknown = {};
     try {
-      if (existsSync(this.jsonPath)) saved = JSON.parse(readFileSync(this.jsonPath, "utf8"));
+      if (brand) saved = JSON.parse(brand);
     } catch {}
     const parsed = BrandSettingsSchema.safeParse(saved);
     return parsed.success ? parsed.data : BrandSettingsSchema.parse({});
   }
 
-  update(patch: BrandSettingsPatch): BrandSettings {
-    const current = this.get();
+  async update(patch: BrandSettingsPatch): Promise<BrandSettings> {
+    const current = await this.get();
     const next = BrandSettingsSchema.parse({
       colors: { ...current.colors, ...patch.colors },
       radius: patch.radius === undefined ? current.radius : patch.radius,
     });
-    for (const [path, body] of [
-      [this.jsonPath, JSON.stringify(next, null, 2) + "\n"],
-      [this.cssPath, brandCss(next)],
-    ] as const) {
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, body);
-    }
+    await this.config.set({ brand: JSON.stringify(next), "brand.css": brandCss(next) });
     return next;
   }
 }
@@ -86,5 +79,5 @@ export function brandCss(b: BrandSettings): string {
       set(token, `${Math.round(value)}px`);
     }
   }
-  return `/* StoreRig brand settings (edit in StoreRig > Settings). Generated: don't edit by hand. */\n${decls.length ? `:root {\n${decls.join("\n")}\n}\n` : ""}`;
+  return `/* Open Sell brand settings (edit in Open Sell > Settings). Generated: don't edit by hand. */\n${decls.length ? `:root {\n${decls.join("\n")}\n}\n` : ""}`;
 }

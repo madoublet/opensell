@@ -1,11 +1,11 @@
 import type { APIRoute } from "astro";
-import { syncOrders } from "@storerig/data";
+import { syncOrders } from "@opensell/data";
 import { errorMessage, getContext, json } from "../../../lib/server.ts";
 
 const PAGE = 25;
 
 /**
- * Orders, read live from Stripe (the system of record), newest first. StoreRig only keeps
+ * Orders, read live from Stripe (the system of record), newest first. Open Sell only keeps
  * which orders the merchant has already seen, so new ones can be highlighted.
  */
 export const GET: APIRoute = async ({ url }) => {

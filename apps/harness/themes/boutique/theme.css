@@ -1,10 +1,10 @@
 /*
-  StoreRig "Boutique" theme: warm and editorial, layered on the EmDash marketing
+  Open Sell "Boutique" theme: warm and editorial, layered on the EmDash marketing
   template's tokens. Soft serif headlines (Fraunces, loaded as --font-display), DM Sans
   text, cream and olive palette, generous rounding and gentle shadows.
 */
 :root {
-  /* Typefaces (loaded from Google Fonts by StoreRig alongside this stylesheet) */
+  /* Typefaces (loaded from Google Fonts by Open Sell alongside this stylesheet) */
   --font-body: "DM Sans", system-ui, sans-serif;
   --font-display: "Fraunces", serif;
   --font-heading: var(--font-body);
@@ -47,9 +47,9 @@
   --shadow-card-hover: 0 2px 4px rgb(43 36 32 / 0.05), 0 22px 44px -18px rgb(43 36 32 / 0.28);
 }
 
-.display, .section-headline, .sr-products__title, .sr-shop__title, .sr-pdp__name { font-variation-settings: "SOFT" 100, "opsz" 144; }
+.display, .section-headline, .os-products__title, .os-shop__title, .os-pdp__name { font-variation-settings: "SOFT" 100, "opsz" 144; }
 .section-headline__muted { color: var(--color-muted); font-style: italic; }
-.sr-card__media { box-shadow: var(--shadow-card); }
-.sr-card:hover .sr-card__media { box-shadow: var(--shadow-card-hover); }
-.sr-card__name { font-family: var(--font-display); font-size: 17px; font-weight: 500; }
-.sr-cart-count { background: var(--color-accent); color: #fffdf9; }
+.os-card__media { box-shadow: var(--shadow-card); }
+.os-card:hover .os-card__media { box-shadow: var(--shadow-card-hover); }
+.os-card__name { font-family: var(--font-display); font-size: 17px; font-weight: 500; }
+.os-cart-count { background: var(--color-accent); color: #fffdf9; }

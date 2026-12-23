@@ -116,7 +116,7 @@ export function ThemesView({ storeName, onApplied }: { storeName: string; onAppl
       {data && !data.managed && (
         <div className="card empty">
           <h3>Themes aren't available here</h3>
-          <p>StoreRig is connected to an existing EmDash site (EMDASH_URL), so its look is managed there.</p>
+          <p>Open Sell is connected to an existing EmDash site (EMDASH_URL), so its look is managed there.</p>
         </div>
       )}
       <div className="themes">

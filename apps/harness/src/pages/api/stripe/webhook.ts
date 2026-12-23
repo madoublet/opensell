@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro";
-import { orderToInboxItem } from "@storerig/data";
+import { orderToInboxItem } from "@opensell/data";
 import { errorMessage, getContext, json } from "../../../lib/server.ts";
 
 /** Stripe webhook for self-hosted instances Stripe can reach. Local instances rely on polling instead. */

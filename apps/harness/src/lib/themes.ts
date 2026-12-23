@@ -1,16 +1,17 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { SiteConfig } from "@opensell/data";
 
 /**
  * Site themes live in apps/harness/themes/<id>/: theme.json (name, description, fonts,
  * preview colours) and theme.css (design tokens and a few rules, including the
  * --font-body / --font-display families).
  *
- * Every theme is published into the managed site as a static file
- * (public/storerig/themes/<id>.css) with a manifest of Google Fonts URLs. The site's
- * StoreRig middleware links the active theme (from .storerig/theme.json), or a previewed
- * one (?sr_theme=<id>), into each page. Switching is instant: no rebuild, no restart,
- * and content is untouched.
+ * Every theme is published into the managed site's Open Sell settings ("themes": a manifest
+ * with Google Fonts URLs; "theme-css:<id>": the stylesheet; "theme": the active one). The
+ * site's Open Sell middleware links the active theme, or a previewed one (?os_theme=<id>),
+ * into each page. Switching is instant: no rebuild, no restart, and content is untouched,
+ * locally and on Cloudflare alike.
  */
 export interface ThemeFont {
   name: string;
@@ -47,25 +48,41 @@ export function googleFontsUrl(theme: ThemeInfo): string {
   return `https://fonts.googleapis.com/css2?${families.join("&")}&display=swap`;
 }
 
-/** Copies every theme's stylesheet into the site and writes the manifest the middleware reads. */
-export function publishThemes(siteDir: string, themesDir: string) {
-  const out = join(siteDir, "public/storerig/themes");
-  mkdirSync(out, { recursive: true });
-  const manifest: Record<string, { name: string; css: string; fonts: string }> = {};
-  for (const theme of listThemes(themesDir)) {
-    copyFileSync(join(themesDir, theme.id, "theme.css"), join(out, `${theme.id}.css`));
-    manifest[theme.id] = { name: theme.name, css: `/storerig/themes/${theme.id}.css`, fonts: googleFontsUrl(theme) };
+/** Publishes every theme's stylesheet and the manifest into the site's settings. */
+export async function publishThemes(config: SiteConfig, themesDir: string) {
+  const themes = listThemes(themesDir);
+  const manifest = Object.fromEntries(themes.map((t) => [t.id, { name: t.name, fonts: googleFontsUrl(t) }]));
+  const current = await config.get(["themes", ...themes.map((t) => `theme-css:${t.id}`)]);
+  const changed: Record<string, string> = {};
+  const manifestJson = JSON.stringify(manifest);
+  if (current.themes !== manifestJson) changed.themes = manifestJson;
+  for (const t of themes) {
+    const css = readFileSync(join(themesDir, t.id, "theme.css"), "utf8");
+    if (current[`theme-css:${t.id}`] !== css) changed[`theme-css:${t.id}`] = css;
   }
-  writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  await config.set(changed); // only what changed, so publishing on every start is cheap and keeps cache-busting stamps stable
+}
+
+export async function currentTheme(config: SiteConfig): Promise<string | null> {
+  return (await config.get(["theme"])).theme ?? null;
+}
+
+/** Switches the site's look. Instant: the site's middleware reads the choice on the next request. */
+export async function applyTheme(config: SiteConfig, themesDir: string, id: string): Promise<ThemeInfo> {
+  const theme = listThemes(themesDir).find((t) => t.id === id);
+  if (!theme) throw new Error(`No theme called "${id}"`);
+  await publishThemes(config, themesDir);
+  await config.set({ theme: id });
+  return theme;
 }
 
 /**
- * The template's own src/styles/theme.css stays empty in a StoreRig site: the active theme
+ * The template's own src/styles/theme.css stays empty in an Open Sell site: the active theme
  * comes from the middleware, and this file is for the merchant's own overrides on top.
  */
 export const THEME_OVERRIDES_STUB = `/*
-  Your overrides. StoreRig adds the active theme's stylesheet to every page (switch themes
-  in StoreRig > Themes); anything here applies on top of the template's defaults but under
+  Your overrides. Open Sell adds the active theme's stylesheet to every page (switch themes
+  in Open Sell > Themes); anything here applies on top of the template's defaults but under
   the theme. Edit freely.
 */
 `;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AppDef, AppRecord } from "@storerig/data";
+import type { AppDef, AppRecord } from "@opensell/data";
 import { Icon } from "../icons.tsx";
 import { formatValue, localDate, localDateOf } from "./format.ts";
 

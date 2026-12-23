@@ -1,6 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
 import { z } from "zod";
+import type { SiteConfig } from "./site-config.ts";
 
 const Color = z
   .string()
@@ -8,7 +7,7 @@ const Color = z
   .nullable();
 
 /**
- * Look and behaviour of the site's cart drawer. Stored as src/storerig/cart.config.json in
+ * Look and behaviour of the site's cart drawer. Stored as src/opensell/cart.config.json in
  * the managed EmDash site and read by the drawer on every render. Keep in step with the
  * defaults in apps/harness/storefront (cart.config.json and Cart.astro).
  */
@@ -55,31 +54,36 @@ export const CartSettingsPatchSchema = CartSettingsSchema.partial().extend({
 });
 export type CartSettingsPatch = z.infer<typeof CartSettingsPatchSchema>;
 
+/** The cart drawer's settings, kept in the site's Open Sell settings under "cart". */
 export class CartSettingsStore {
-  private path: string;
+  private config: SiteConfig;
 
-  constructor(path: string) {
-    this.path = path;
+  constructor(config: SiteConfig) {
+    this.config = config;
   }
 
-  get(): CartSettings {
-    let saved: unknown = {};
-    try {
-      if (existsSync(this.path)) saved = JSON.parse(readFileSync(this.path, "utf8"));
-    } catch {}
-    const parsed = CartSettingsSchema.safeParse(saved);
-    return parsed.success ? parsed.data : CartSettingsSchema.parse({});
+  async get(): Promise<CartSettings> {
+    const { cart } = await this.config.get(["cart"]);
+    return parseCart(cart ?? null);
   }
 
-  update(patch: CartSettingsPatch): CartSettings {
-    const current = this.get();
+  async update(patch: CartSettingsPatch): Promise<CartSettings> {
+    const current = await this.get();
     const next = CartSettingsSchema.parse({
       ...current,
       ...patch,
       colors: { ...current.colors, ...patch.colors },
     });
-    mkdirSync(dirname(this.path), { recursive: true });
-    writeFileSync(this.path, JSON.stringify(next, null, 2) + "\n");
+    await this.config.set({ cart: JSON.stringify(next) });
     return next;
   }
+}
+
+function parseCart(raw: string | null): CartSettings {
+  let saved: unknown = {};
+  try {
+    if (raw) saved = JSON.parse(raw);
+  } catch {}
+  const parsed = CartSettingsSchema.safeParse(saved);
+  return parsed.success ? parsed.data : CartSettingsSchema.parse({});
 }

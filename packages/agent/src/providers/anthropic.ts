@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { runTool } from "../run-tool.ts";
-import type { CallUsage, ModelProvider, ToolAction, TurnInput, TurnResult } from "../types.ts";
+import { KEEP_RECENT_IMAGE_MESSAGES, type CallUsage, type ModelProvider, type ToolAction, type TurnInput, type TurnResult } from "../types.ts";
 
 type MessageParam = Anthropic.Beta.Messages.BetaMessageParam;
 type ToolResult = Anthropic.Beta.Messages.BetaToolResultBlockParam;
@@ -47,7 +47,10 @@ export class AnthropicProvider implements ModelProvider {
   }
 
   async runTurn(input: TurnInput): Promise<TurnResult> {
-    const messages = [...(input.transcript as MessageParam[]), { role: "user", content: input.message } as MessageParam];
+    const content: MessageParam["content"] = input.images?.length
+      ? [...input.images.map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mimeType, data: i.data } })), { type: "text" as const, text: input.message }]
+      : input.message;
+    const messages = [...dropOldImages(input.transcript as MessageParam[]), { role: "user", content } as MessageParam];
     const toolsByName = new Map(input.tools.map((t) => [t.name, t]));
     const tools = input.tools.map((t) => ({
       name: t.name,
@@ -73,7 +76,7 @@ export class AnthropicProvider implements ModelProvider {
         .catch((err: unknown) => {
           // Client-side SDK errors (not API/network errors) mean no credentials were found.
           if (err instanceof Anthropic.AnthropicError && !(err instanceof Anthropic.APIError)) {
-            throw new Error("The AI provider isn't set up yet. Add ANTHROPIC_API_KEY to the .env file and restart StoreRig.");
+            throw new Error("The AI provider isn't set up yet. Add ANTHROPIC_API_KEY to the .env file and restart Open Sell.");
           }
           throw err;
         });
@@ -119,4 +122,18 @@ function textOf(content: Anthropic.Beta.Messages.BetaContentBlock[]): string {
     .map((b) => b.text)
     .join("\n")
     .trim();
+}
+
+/** Keeps images only in the most recent messages that have them; older ones become a short note. */
+function dropOldImages(messages: MessageParam[]): MessageParam[] {
+  let kept = 0;
+  return [...messages]
+    .reverse()
+    .map((m) => {
+      if (m.role !== "user" || !Array.isArray(m.content) || !m.content.some((b) => b.type === "image")) return m;
+      if (++kept <= KEEP_RECENT_IMAGE_MESSAGES) return m;
+      const n = m.content.filter((b) => b.type === "image").length;
+      return { ...m, content: [...m.content.filter((b) => b.type !== "image"), { type: "text" as const, text: `[${n} image${n > 1 ? "s" : ""} shared earlier, no longer attached]` }] };
+    })
+    .reverse();
 }

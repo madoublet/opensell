@@ -1,17 +1,19 @@
-import type { AppDef } from "@storerig/data";
+import type { AppDef } from "@opensell/data";
 import { initials } from "../../lib/client.ts";
 import { Icon, type IconName } from "../icons.tsx";
 
 /** A core section, or `app:<slug>` for a custom app. */
-export type Section = "home" | "orders" | "website" | "products" | "themes" | "apps" | "settings" | `app:${string}`;
+export type Section = "home" | "orders" | "customers" | "website" | "products" | "themes" | "apps" | "history" | "settings" | `app:${string}`;
 
 const core: { id: Section; label: string; icon: IconName }[] = [
   { id: "home", label: "Home", icon: "home" },
   { id: "orders", label: "Orders", icon: "receipt" },
+  { id: "customers", label: "Customers", icon: "users" },
   { id: "website", label: "Website", icon: "website" },
   { id: "products", label: "Products", icon: "tag" },
   { id: "themes", label: "Themes", icon: "palette" },
   { id: "apps", label: "Apps", icon: "grid" },
+  { id: "history", label: "History", icon: "history" },
   { id: "settings", label: "Settings", icon: "settings" },
 ];
 
@@ -55,8 +57,15 @@ export function Menu(props: {
             ) : undefined,
           ),
         )}
-        {props.apps.length > 0 && <li className="menu-divider" role="separator" />}
+        <li className="menu-heading" role="presentation">
+          Custom data
+        </li>
         {props.apps.map((a) => item(`app:${a.slug}`, a.label, a.icon))}
+        {props.apps.length === 0 && (
+          <li className="menu-empty" role="presentation">
+            Ask the assistant to keep track of something, like bookings or sign-ups.
+          </li>
+        )}
       </ul>
     </nav>
   );

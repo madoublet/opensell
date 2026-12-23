@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../lib/client.ts";
+import { prepareImage, type PreparedImage } from "../../lib/images.ts";
 import type { AgentStreamEvent } from "../../pages/api/agent/index.ts";
 import { Icon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -16,13 +17,23 @@ interface Action {
 
 type TeamMember = AgentMember;
 
+interface Checkpoint {
+  id: string;
+  changes: { kind: string; label: string }[];
+  external: { tool: string; label: string }[];
+}
+
 interface Turn {
   role: "user" | "agent";
   agent?: AgentMember["role"]; // which agent answered
+  checkpoint?: Checkpoint; // what this turn changed, for Undo
   text: string;
+  images?: string[]; // previews of images the merchant sent
   actions?: Action[];
   error?: boolean;
 }
+
+const MAX_ATTACHMENTS = 4;
 
 interface AgentInfo {
   agent: { provider: string; model: string } | null;
@@ -34,7 +45,7 @@ interface AgentInfo {
 }
 
 
-const SESSION_KEY = "storerig.sessionId";
+const SESSION_KEY = "opensell.sessionId";
 
 const placeholders: Record<AgentMember["role"], string> = {
   assistant: "Ask anything…",
@@ -109,6 +120,10 @@ export function AgentPane({ storeName, onActions }: { storeName: string; onActio
     },
   ]);
   const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<PreparedImage[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [liveActions, setLiveActions] = useState<Action[]>([]);
   const [info, setInfo] = useState<AgentInfo | null>(null);
@@ -148,22 +163,43 @@ export function AgentPane({ storeName, onActions }: { storeName: string; onActio
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [turns, busy, liveActions]);
 
+  async function attach(files: Iterable<File | Blob>) {
+    setAttachError(null);
+    const room = MAX_ATTACHMENTS - attachments.length;
+    const list = [...files].filter((f) => f.type.startsWith("image/"));
+    if (list.length > room) setAttachError(`Up to ${MAX_ATTACHMENTS} images per message`);
+    const prepared: PreparedImage[] = [];
+    for (const f of list.slice(0, Math.max(0, room))) {
+      try {
+        prepared.push(await prepareImage(f, f instanceof File ? f.name : "Pasted image"));
+      } catch (err) {
+        setAttachError(err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (prepared.length) setAttachments((a) => [...a, ...prepared]);
+    input.current?.focus();
+  }
+
   async function send(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const message = draft.trim();
-    if (!message || busy) return;
+    const images = attachments;
+    if ((!message && images.length === 0) || busy) return;
     setDraft("");
-    setTurns((t) => [...t, { role: "user", text: message }]);
+    setAttachments([]);
+    setAttachError(null);
+    setTurns((t) => [...t, { role: "user", text: message, images: images.map((i) => i.preview) }]);
     setBusy(true);
     setLiveActions([]);
 
     const actions: Action[] = [];
     let reply: Turn | null = null;
+    let checkpoint: Checkpoint | undefined;
     try {
       const res = await fetch("/api/agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId: sessionId.current, message, agent: activeAgent }),
+        body: JSON.stringify({ sessionId: sessionId.current, message, agent: activeAgent, images: images.map(({ mimeType, data }) => ({ mimeType, data })) }),
       });
       if (!res.ok) throw new Error((await res.json()).error ?? `Request failed (${res.status})`);
       await readEvents(res, (ev) => {
@@ -182,12 +218,14 @@ export function AgentPane({ storeName, onActions }: { storeName: string; onActio
         } else if (ev.type === "action") {
           actions.push({ tool: ev.action.tool, ok: ev.action.ok, agent: ev.action.agent, display: ev.action.display });
           setLiveActions([...actions]);
+        } else if (ev.type === "checkpoint") {
+          checkpoint = ev.checkpoint;
         } else if (ev.type === "done") {
           sessionId.current = ev.sessionId;
           try {
             localStorage.setItem(SESSION_KEY, ev.sessionId);
           } catch {}
-          reply = { role: "agent", agent: ev.agent, text: ev.text, actions };
+          reply = { role: "agent", agent: ev.agent, text: ev.text, actions, checkpoint };
         } else if (ev.type === "error") {
           reply = { role: "agent", text: ev.error, actions, error: true };
         }
@@ -209,7 +247,23 @@ export function AgentPane({ storeName, onActions }: { storeName: string; onActio
   const byRole = Object.fromEntries(members.map((m) => [m.role, m])) as Partial<Record<AgentMember["role"], AgentMember>>;
 
   return (
-    <section className="agent" aria-label="Assistant">
+    <section
+      className={`agent${dragging ? " is-dropping" : ""}`}
+      aria-label="Assistant"
+      onDragOver={(e) => {
+        if (![...e.dataTransfer.items].some((i) => i.kind === "file")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        if (!busy) void attach(e.dataTransfer.files);
+      }}
+    >
       <header className="agent-head">
         <div className="agent-head-row">
           {members.length > 0 ? (
@@ -238,7 +292,15 @@ export function AgentPane({ storeName, onActions }: { storeName: string; onActio
               </span>
             )}
             <ActionChips actions={turn.actions} />
+            {turn.images && turn.images.length > 0 && (
+              <div className="sent-images">
+                {turn.images.map((src, j) => (
+                  <img key={j} src={src} alt="Image you sent" />
+                ))}
+              </div>
+            )}
             {turn.role === "agent" ? <Markdown text={turn.text} /> : turn.text}
+            {turn.checkpoint && <UndoBar checkpoint={turn.checkpoint} onChange={onActions} />}
           </div>
         ))}
         {busy && (
@@ -253,7 +315,19 @@ export function AgentPane({ storeName, onActions }: { storeName: string; onActio
         )}
         <div ref={endRef} />
       </div>
-      <form className={`composer${multiline ? " is-multiline" : ""}`} onSubmit={send}>
+      <form className={`composer${multiline || attachments.length ? " is-multiline" : ""}`} onSubmit={send}>
+        {attachments.length > 0 && (
+          <div className="composer-attachments">
+            {attachments.map((a, j) => (
+              <span key={j} className="composer-thumb">
+                <img src={a.preview} alt={a.name} />
+                <button type="button" aria-label={`Remove ${a.name}`} onClick={() => setAttachments((list) => list.filter((_, k) => k !== j))}>
+                  <Icon name="close" size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <textarea
           ref={input}
           rows={1}
@@ -266,20 +340,92 @@ export function AgentPane({ storeName, onActions }: { storeName: string; onActio
               e.currentTarget.form?.requestSubmit();
             }
           }}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.items].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()!).filter(Boolean);
+            if (files.length) {
+              e.preventDefault();
+              void attach(files);
+            }
+          }}
           placeholder={placeholders[activeAgent]}
           aria-label={`Message the ${byRole[activeAgent]?.label ?? "Assistant"}`}
           disabled={busy}
         />
-        <button type="submit" disabled={busy || !draft.trim()} aria-label="Send">
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files) void attach(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <button type="button" className="composer-attach" aria-label="Add images" title="Add images (or paste / drop them)" disabled={busy || attachments.length >= MAX_ATTACHMENTS} onClick={() => fileInput.current?.click()}>
+          <Icon name="image" size={17} />
+        </button>
+        <button type="submit" disabled={busy || (!draft.trim() && attachments.length === 0)} aria-label="Send">
           <Icon name="send" size={16} />
         </button>
       </form>
+      {attachError && <p className="composer-error">{attachError}</p>}
       <UsageMeter session={session} today={today} live={busy} />
     </section>
   );
 }
 
 const agentNames: Record<string, string> = { builder: "Builder", designer: "Designer" };
+
+/** Under a reply that changed the site: what changed, with Undo (and Redo after undoing). */
+function UndoBar({ checkpoint, onChange }: { checkpoint: Checkpoint; onChange: () => void }) {
+  const [undoId, setUndoId] = useState<string | null>(null); // set once undone; undoing it again is a redo
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(id: string, after: (cp: { id: string } | null) => void) {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ checkpoint: { id: string } | null }>(`/api/history/${id}/undo`, { method: "POST" });
+      after(res.checkpoint);
+      onChange();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const siteChanges = checkpoint.changes.map((c) => c.label);
+  return (
+    <div className="undo-bar">
+      {siteChanges.length > 0 && (
+        <div className="undo-bar__row">
+          <span className="undo-bar__what">
+            {undoId ? "Undone: " : "Changed: "}
+            {siteChanges.join(", ")}
+          </span>
+          {undoId ? (
+            <button type="button" className="undo-bar__btn" disabled={busy} onClick={() => run(undoId, () => setUndoId(null))}>
+              {busy ? "Redoing…" : "Redo"}
+            </button>
+          ) : (
+            <button type="button" className="undo-bar__btn" disabled={busy} onClick={() => run(checkpoint.id, (cp) => setUndoId(cp?.id ?? null))}>
+              {busy ? "Undoing…" : "Undo"}
+            </button>
+          )}
+        </div>
+      )}
+      {checkpoint.external.length > 0 && (
+        <p className="undo-bar__external" title="These happened outside your website, so Undo leaves them as they are.">
+          Not undoable here: {checkpoint.external.map((e) => e.label.toLowerCase()).join(", ")}
+        </p>
+      )}
+      {error && <p className="undo-bar__external">{error}</p>}
+    </div>
+  );
+}
 
 function ActionChips({ actions }: { actions?: Action[] }) {
   if (!actions?.length) return null;

@@ -1,6 +1,6 @@
-// Added by StoreRig: without JavaScript, an "add to cart" link checks out that one product.
+// Added by Open Sell: without JavaScript, an "add to cart" link checks out that one product.
 import type { APIRoute } from "astro";
-import { createCheckout } from "../../../lib/storerig/stripe";
+import { createCheckout } from "../../../lib/opensell/stripe";
 
 export const prerender = false;
 

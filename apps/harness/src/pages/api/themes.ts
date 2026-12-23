@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 import { errorMessage, getContext, json } from "../../lib/server.ts";
-import { listThemes } from "../../lib/themes.ts";
+import { applyTheme, currentTheme, listThemes } from "../../lib/themes.ts";
 
 /**
  * Available site themes, which one is active, and the store's own name and imagery so the
@@ -34,16 +34,17 @@ export const GET: APIRoute = async () => {
       }));
     } catch {}
   }
-  return json({ themes: listThemes(c.themesDir), current: c.site?.currentTheme() ?? null, managed: c.site !== null, siteUrl: c.content.siteUrl, store });
+  const current = c.siteConfig ? await currentTheme(c.siteConfig).catch(() => null) : null;
+  return json({ themes: listThemes(c.themesDir), current, managed: c.site !== null, siteUrl: c.content.siteUrl, store });
 };
 
 /** Switches the site's theme: { id }. Takes effect on the site's next page load. */
 export const POST: APIRoute = async ({ request }) => {
   const c = await getContext();
-  if (!c.site) return json({ error: "Themes apply to the site StoreRig runs. This StoreRig is connected to an existing site." }, 400);
+  if (!c.siteConfig) return json({ error: "Themes apply to the site Open Sell runs. This Open Sell is connected to an existing site." }, 400);
   try {
     const { id } = (await request.json()) as { id?: string };
-    const theme = c.site.setTheme(String(id));
+    const theme = await applyTheme(c.siteConfig, c.themesDir, String(id));
     return json({ ok: true, theme });
   } catch (err) {
     return json({ error: errorMessage(err) }, 400);

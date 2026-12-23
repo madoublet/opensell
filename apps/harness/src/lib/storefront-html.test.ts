@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeHtml, scopeCss } from "../../storefront/src/lib/storerig/html.ts";
+import { sanitizeHtml, scopeCss } from "../../storefront/src/lib/opensell/html.ts";
 
 describe("custom design block", () => {
   it("strips anything that could run code", () => {

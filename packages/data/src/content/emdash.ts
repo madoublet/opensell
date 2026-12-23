@@ -1,9 +1,9 @@
 import type { Block, BlockFieldInfo, BlockTypeInfo, ContentProvider, Page, PageSummary, SiteSettings, SiteSettingsUpdate } from "./types.ts";
 
 export interface EmDashAuth {
-  /** Personal access token (ec_pat_…) for a site StoreRig connects to. */
+  /** Personal access token (ec_pat_…) for a site Open Sell connects to. */
   token?: string;
-  /** Sign in through the dev server's passkey bypass. Only for the local site StoreRig runs itself. */
+  /** Sign in through the dev server's passkey bypass. Only for the local site Open Sell runs itself. */
   devBypass?: boolean;
 }
 
@@ -170,6 +170,45 @@ export class EmDashContent implements ContentProvider {
     };
   }
 
+  /** The newest saved revision of a page (EmDash keeps one per save), or null if none. */
+  async latestRevisionId(pageId: string): Promise<string | null> {
+    const res = await this.api<{ items?: { id: string }[] } | { id: string }[]>("GET", `/content/${PAGES}/${pageId}/revisions?limit=1`);
+    const items = Array.isArray(res) ? res : (res.items ?? []);
+    return items[0]?.id ?? null;
+  }
+
+  /** A page as it was at a revision. */
+  async getRevision(revisionId: string): Promise<{ title: string; blocks: Block[] }> {
+    const res = await this.api<{ item?: { data: { title?: string; content?: Block[] } }; data?: { title?: string; content?: Block[] } }>(
+      "GET",
+      `/revisions/${revisionId}`,
+    );
+    const data = res.item?.data ?? res.data ?? {};
+    return { title: data.title ?? "", blocks: data.content ?? [] };
+  }
+
+  /** Brings a trashed page back. */
+  async restorePageFromTrash(pageId: string): Promise<void> {
+    await this.api("POST", `/content/${PAGES}/${pageId}/restore`, {});
+    await this.api("POST", `/content/${PAGES}/${pageId}/publish`, {});
+  }
+
+  /** Every menu with its items (custom links), e.g. for snapshots. */
+  async getMenus(): Promise<{ name: string; label: string; items: { label: string; url: string; cssClasses?: string }[] }[]> {
+    const list = await this.api<{ items?: { name: string }[] } | { name: string }[]>("GET", "/menus");
+    const names = (Array.isArray(list) ? list : (list.items ?? [])).map((m) => m.name);
+    return Promise.all(
+      names.map(async (name) => {
+        const m = await this.api<{ label: string; items: { label: string; customUrl: string | null; cssClasses: string | null }[] }>("GET", `/menus/${name}`);
+        return {
+          name,
+          label: m.label,
+          items: m.items.map((i) => ({ label: i.label, url: i.customUrl ?? "#", ...(i.cssClasses ? { cssClasses: i.cssClasses } : {}) })),
+        };
+      }),
+    );
+  }
+
   /** Replaces a menu's items (and optionally its label, which footer menus show as a heading). */
   async setMenu(name: string, input: { label?: string; items: { label: string; url: string; cssClasses?: string }[] }): Promise<void> {
     const menu = await this.api<{ items: { id: string }[] }>("GET", `/menus/${name}`);
@@ -244,7 +283,7 @@ export class EmDashContent implements ContentProvider {
     const envelope = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
     if (!res.ok || !envelope?.success) {
       if (res.status === 401 || res.status === 403) {
-        throw new Error("StoreRig isn't allowed to edit this site. Set EMDASH_TOKEN to an EmDash API token with content and settings access.");
+        throw new Error("Open Sell isn't allowed to edit this site. Set EMDASH_TOKEN to an EmDash API token with content and settings access.");
       }
       throw new Error(envelope?.error?.message ?? `EmDash request failed (${res.status})`);
     }

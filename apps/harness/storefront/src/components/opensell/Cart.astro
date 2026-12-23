@@ -1,0 +1,342 @@
+---
+// Added by Open Sell: header cart button and slide-out drawer.
+// The drawer is a view over the cart engine (lib/opensell/cart-client.ts): it reacts to
+// opensell:cart:* events and sends commands back as events. Its look and wording come from
+// the site's Open Sell settings ("cart", see lib/opensell/config.ts), which Open Sell's assistant
+// edits; they're read on every render, so changes show up straight away. Icons are inline SVG
+// so the kit doesn't depend on the site's icon sets.
+import { siteConfig } from "../../lib/opensell/config";
+
+interface CartConfig {
+  title: string;
+  emptyText: string;
+  continueShoppingLabel: string;
+  checkoutLabel: string;
+  note: string;
+  side: "left" | "right";
+  width: number;
+  openOnAdd: boolean;
+  showThumbnails: boolean;
+  showQuantityControls: boolean;
+  freeShippingThreshold: number | null;
+  freeShippingMessage: string;
+  freeShippingReachedMessage: string;
+  colors: { background: string | null; text: string | null; accent: string | null; accentText: string | null };
+  radius: number | null;
+}
+
+const defaults: CartConfig = {
+  title: "Your cart",
+  emptyText: "Your cart is empty.",
+  continueShoppingLabel: "Continue shopping",
+  checkoutLabel: "Checkout",
+  note: "Shipping and taxes are calculated at checkout.",
+  side: "right",
+  width: 420,
+  openOnAdd: true,
+  showThumbnails: true,
+  showQuantityControls: true,
+  freeShippingThreshold: null,
+  freeShippingMessage: "Spend {amount} more for free shipping on orders over {threshold}",
+  freeShippingReachedMessage: "You've unlocked free shipping",
+  colors: { background: null, text: null, accent: null, accentText: null },
+  radius: null,
+};
+
+let saved: Partial<CartConfig> = {};
+try {
+  saved = (await siteConfig()).json<Partial<CartConfig>>("cart") ?? {};
+} catch {}
+const config: CartConfig = { ...defaults, ...saved, colors: { ...defaults.colors, ...saved.colors } };
+
+// Only theme values the config sets; unset values fall back to the site's own tokens.
+const vars = Object.entries({
+  "--os-bg": config.colors.background,
+  "--os-text": config.colors.text,
+  "--os-accent": config.colors.accent,
+  "--os-accent-text": config.colors.accentText,
+  "--os-radius": config.radius == null ? null : `${config.radius}px`,
+  "--os-width": `${Math.min(640, Math.max(300, config.width))}px`,
+})
+  .filter(([, v]) => v != null)
+  .map(([k, v]) => `${k}: ${v}`)
+  .join("; ");
+
+const clientConfig = {
+  openOnAdd: config.openOnAdd,
+  showThumbnails: config.showThumbnails,
+  showQuantityControls: config.showQuantityControls,
+  freeShippingThreshold: config.freeShippingThreshold,
+  freeShippingMessage: config.freeShippingMessage,
+  freeShippingReachedMessage: config.freeShippingReachedMessage,
+};
+---
+
+<button type="button" class="os-cart-btn" aria-label="Open cart" aria-controls="os-cart" aria-expanded="false" data-opensell-cart-open>
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 11.1a2 2 0 0 1-2 1.9H8.2a2 2 0 0 1-2-1.9z" /><path d="M9 8V6.5a3 3 0 0 1 6 0V8" /></svg>
+  <span class="os-cart-count" data-opensell-cart-count hidden>0</span>
+</button>
+
+<div class="os-cart-overlay" data-os-overlay hidden></div>
+<aside
+  id="os-cart"
+  class={`os-cart os-cart--${config.side === "left" ? "left" : "right"}`}
+  style={vars}
+  aria-label={config.title}
+  aria-hidden="true"
+  inert
+  data-os-config={JSON.stringify(clientConfig)}
+>
+  <header class="os-cart__head">
+    <h2>{config.title}</h2>
+    <button type="button" class="os-cart__close" aria-label="Close cart" data-os-close>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+    </button>
+  </header>
+  <div class="os-cart__shipping" data-os-shipping hidden>
+    <p data-os-shipping-text></p>
+    <div class="os-cart__bar"><span data-os-shipping-bar></span></div>
+  </div>
+  <div class="os-cart__notice" role="alert" data-os-notice hidden></div>
+  <ul class="os-cart__items" data-os-items></ul>
+  <div class="os-cart__empty" data-os-empty>
+    <p>{config.emptyText}</p>
+    <button type="button" class="btn btn-secondary" data-os-close>{config.continueShoppingLabel}</button>
+  </div>
+  <footer class="os-cart__foot" data-os-foot hidden>
+    <div class="os-cart__total"><span data-os-total-label>Subtotal</span><strong data-os-subtotal></strong></div>
+    <p class="os-cart__recurring" data-os-recurring hidden></p>
+    {config.note && <p class="os-cart__note">{config.note}</p>}
+    <button type="button" class="btn btn-primary os-cart__checkout" data-os-checkout>{config.checkoutLabel}</button>
+  </footer>
+</aside>
+
+<script>
+  import { close, getLines, init } from "../../lib/opensell/cart-client";
+
+  type Product = { id: string; name: string; image: string | null; unitAmount: number; currency: string; recurring: boolean; interval: string | null; intervalCount: number };
+  type Config = {
+    openOnAdd: boolean;
+    showThumbnails: boolean;
+    showQuantityControls: boolean;
+    freeShippingThreshold: number | null;
+    freeShippingMessage: string;
+    freeShippingReachedMessage: string;
+  };
+
+  const drawer = document.querySelector<HTMLElement>("#os-cart")!;
+  const overlay = document.querySelector<HTMLElement>("[data-os-overlay]")!;
+  const q = <T extends HTMLElement = HTMLElement>(sel: string) => drawer.querySelector<T>(sel)!;
+  const config: Config = JSON.parse(drawer.dataset.osConfig!);
+  const products = new Map<string, Product>();
+  const send = (name: string, detail?: unknown) => drawer.dispatchEvent(new CustomEvent(name, { bubbles: true, detail }));
+  const isOpen = () => drawer.classList.contains("is-open");
+
+  // The glass header's backdrop-filter traps position:fixed children inside it, so the drawer lives on <body>.
+  document.body.append(overlay, drawer);
+  init({ openOnAdd: config.openOnAdd });
+
+  const money = (amount: number, currency: string) =>
+    new Intl.NumberFormat(undefined, { style: "currency", currency: currency.toUpperCase() }).format(amount / 100);
+  /** "month", "3 months", "year"… */
+  const every = (p: Product) => (p.intervalCount > 1 ? `${p.intervalCount} ${p.interval}s` : (p.interval ?? "period"));
+
+  function notice(text: string | null) {
+    q("[data-os-notice]").textContent = text ?? "";
+    q("[data-os-notice]").hidden = !text;
+  }
+
+  /** Fetches names, prices and images for any products the drawer hasn't seen yet. */
+  async function loadProducts() {
+    const missing = getLines().map((l) => l.product).filter((id) => !products.has(id));
+    if (missing.length === 0) return;
+    const res = await fetch(`/api/opensell/products?ids=${encodeURIComponent(missing.join(","))}`);
+    const body = await res.json();
+    if (!res.ok) return notice(body.error ?? "Couldn't load your cart");
+    for (const p of body.products as Product[]) products.set(p.id, p);
+    // Products that can no longer be bought (archived, no price) leave the cart.
+    for (const id of missing) if (!products.has(id)) send("opensell:cart:remove", { product: id });
+  }
+
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}) {
+    return Object.assign(document.createElement(tag), props) as HTMLElementTagNameMap[K];
+  }
+
+  function render() {
+    const list = q("[data-os-items]");
+    list.replaceChildren();
+    let subtotal = 0;
+    let currency = "usd";
+    const recurringByInterval = new Map<string, number>(); // "month" -> amount billed each month
+    for (const line of getLines()) {
+      const p = products.get(line.product);
+      if (!p) continue;
+      subtotal += p.unitAmount * line.quantity;
+      currency = p.currency;
+      if (p.recurring) recurringByInterval.set(every(p), (recurringByInterval.get(every(p)) ?? 0) + p.unitAmount * line.quantity);
+      const li = el("li", { className: `os-line${config.showThumbnails ? "" : " os-line--no-thumb"}` });
+      if (config.showThumbnails) {
+        li.append(p.image ? el("img", { className: "os-line__img", src: p.image, alt: "" }) : el("div", { className: "os-line__img" }));
+      }
+      const info = el("div", { className: "os-line__info" });
+      info.append(el("strong", { textContent: p.name }));
+      if (p.recurring) info.append(el("span", { className: "os-badge", textContent: `Subscription · billed every ${every(p)}` }));
+      info.append(el("span", { textContent: `${money(p.unitAmount * line.quantity, p.currency)}${p.recurring ? ` / ${every(p)}` : ""}` }));
+      if (config.showQuantityControls) {
+        const qty = el("div", { className: "os-qty" });
+        const minus = el("button", { type: "button", textContent: "−", ariaLabel: `One fewer ${p.name}` });
+        const plus = el("button", { type: "button", textContent: "+", ariaLabel: `One more ${p.name}` });
+        minus.onclick = () => send("opensell:cart:set-quantity", { product: p.id, quantity: line.quantity - 1 });
+        plus.onclick = () => send("opensell:cart:set-quantity", { product: p.id, quantity: line.quantity + 1 });
+        qty.append(minus, el("span", { textContent: String(line.quantity) }), plus);
+        info.append(qty);
+      } else if (line.quantity > 1) {
+        info.append(el("span", { textContent: `Qty ${line.quantity}` }));
+      }
+      const removeBtn = el("button", { type: "button", className: "os-line__remove", textContent: "Remove" });
+      removeBtn.onclick = () => send("opensell:cart:remove", { product: p.id });
+      li.append(info, removeBtn);
+      list.append(li);
+    }
+    const empty = list.childElementCount === 0;
+    q("[data-os-empty]").hidden = !empty;
+    q("[data-os-foot]").hidden = empty;
+    q("[data-os-subtotal]").textContent = money(subtotal, currency);
+    // With a subscription, the total is what's due today; show what repeats underneath.
+    q("[data-os-total-label]").textContent = recurringByInterval.size ? "Due today" : "Subtotal";
+    const repeats = q("[data-os-recurring]");
+    repeats.hidden = recurringByInterval.size === 0;
+    repeats.textContent = [...recurringByInterval].map(([per, amount]) => `Then ${money(amount, currency)} every ${per}`).join(" · ");
+
+    const threshold = config.freeShippingThreshold;
+    q("[data-os-shipping]").hidden = !threshold || empty;
+    if (threshold && !empty) {
+      const left = threshold - subtotal;
+      q("[data-os-shipping-text]").textContent =
+        left > 0
+          ? config.freeShippingMessage.replace("{amount}", money(left, currency)).replace("{threshold}", money(threshold, currency))
+          : config.freeShippingReachedMessage.replace("{threshold}", money(threshold, currency));
+      q("[data-os-shipping-bar]").style.width = `${Math.min(100, (subtotal / threshold) * 100)}%`;
+    }
+  }
+
+  async function refresh() {
+    await loadProducts();
+    render();
+  }
+
+  document.addEventListener("opensell:cart:changed", () => {
+    notice(null);
+    if (isOpen()) refresh();
+  });
+  document.addEventListener("opensell:cart:opened", () => {
+    drawer.removeAttribute("inert");
+    drawer.setAttribute("aria-hidden", "false");
+    drawer.classList.add("is-open");
+    overlay.hidden = false;
+    document.querySelectorAll("[aria-controls='os-cart']").forEach((b) => b.setAttribute("aria-expanded", "true"));
+    q<HTMLButtonElement>("[data-os-close]").focus();
+    refresh();
+  });
+  document.addEventListener("opensell:cart:closed", () => {
+    drawer.classList.remove("is-open");
+    drawer.setAttribute("aria-hidden", "true");
+    drawer.setAttribute("inert", "");
+    overlay.hidden = true;
+    document.querySelectorAll("[aria-controls='os-cart']").forEach((b) => b.setAttribute("aria-expanded", "false"));
+  });
+  document.addEventListener("opensell:checkout:started", () => (q<HTMLButtonElement>("[data-os-checkout]").disabled = true));
+  document.addEventListener("opensell:checkout:failed", (e) => {
+    q<HTMLButtonElement>("[data-os-checkout]").disabled = false;
+    notice((e as CustomEvent).detail.error);
+  });
+
+  overlay.addEventListener("click", close);
+  drawer.querySelectorAll("[data-os-close]").forEach((b) => b.addEventListener("click", close));
+  q("[data-os-checkout]").addEventListener("click", () => send("opensell:checkout"));
+  document.addEventListener("keydown", (e) => e.key === "Escape" && isOpen() && close());
+</script>
+
+<!-- Global (classes are sr- prefixed): cart rows are built in JS, which scoped styles wouldn't reach. -->
+<style is:global>
+  .os-cart [hidden], .os-cart-overlay[hidden], .os-cart-count[hidden] { display: none !important; } /* flex/grid rules below would otherwise beat [hidden] */
+  .os-cart-btn {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: var(--radius-full, 999px);
+    background: transparent;
+    color: var(--color-text);
+    cursor: pointer;
+  }
+  .os-cart-btn:hover { background: var(--color-sunken); }
+  .os-cart-count {
+    position: absolute;
+    top: 2px;
+    inset-inline-end: 0;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--color-brand);
+    color: var(--color-on-brand);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
+  }
+  .os-cart-overlay { position: fixed; inset: 0; z-index: 90; background: rgb(0 0 0 / 0.35); }
+  .os-cart {
+    --os-r: var(--os-radius, var(--radius, 12px));
+    position: fixed;
+    inset-block: 0;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    width: min(var(--os-width, 420px), 100vw);
+    background: var(--os-bg, var(--color-surface));
+    color: var(--os-text, var(--color-text));
+    box-shadow: 0 0 40px rgb(0 0 0 / 0.15);
+    transition: transform 0.3s var(--ease-out, ease);
+  }
+  .os-cart--right { inset-inline-end: 0; transform: translateX(100%); }
+  .os-cart--left { inset-inline-start: 0; transform: translateX(-100%); }
+  .os-cart.is-open { transform: none; }
+  @media (prefers-reduced-motion: reduce) { .os-cart { transition: none; } }
+  .os-cart .btn-primary { background: var(--os-accent, var(--color-brand)); color: var(--os-accent-text, var(--color-on-brand)); border-radius: var(--os-r); }
+  .os-cart__head { display: flex; align-items: center; justify-content: space-between; padding: 20px 24px; }
+  .os-cart__head h2 { margin: 0; font-size: 20px; font-weight: 500; }
+  .os-cart__close {
+    display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 999px;
+    background: var(--color-sunken); color: inherit; cursor: pointer;
+  }
+  .os-cart__shipping { margin: 0 24px 12px; font-size: 14px; }
+  .os-cart__shipping p { margin: 0 0 8px; }
+  .os-cart__bar { height: 6px; border-radius: 999px; background: var(--color-sunken); overflow: hidden; }
+  .os-cart__bar span { display: block; height: 100%; border-radius: inherit; background: var(--os-accent, var(--color-brand)); transition: width 0.3s ease; }
+  .os-cart__notice { margin: 0 24px 12px; padding: 10px 14px; border-radius: var(--os-r); background: var(--color-sunken); font-size: 14px; }
+  .os-cart__items { flex: 1; overflow-y: auto; margin: 0; padding: 0 24px; list-style: none; }
+  .os-cart__empty { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 0 24px; }
+  .os-cart__empty p { margin: 0; color: var(--color-muted); }
+  .os-line { display: grid; grid-template-columns: 72px 1fr auto; gap: 14px; align-items: start; padding-block: 14px; }
+  .os-line--no-thumb { grid-template-columns: 1fr auto; }
+  .os-line__img { width: 72px; height: 72px; border-radius: var(--os-r); background: var(--color-sunken); object-fit: cover; }
+  .os-line__info { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+  .os-line__info span { color: var(--color-text-secondary); }
+  .os-line__remove { border: 0; background: none; color: var(--color-muted); font-size: 13px; cursor: pointer; text-decoration: underline; }
+  .os-qty { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 2px; border-radius: 999px; background: var(--color-sunken); width: max-content; }
+  .os-qty button { width: 28px; height: 28px; border: 0; border-radius: 999px; background: var(--os-bg, var(--color-surface)); color: inherit; cursor: pointer; font-size: 16px; }
+  .os-qty span { min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+  .os-cart__foot { display: flex; flex-direction: column; padding: 20px 24px 24px; background: var(--color-sunken); }
+  .os-cart__total { display: flex; justify-content: space-between; font-size: 16px; }
+  .os-cart__note { margin: 6px 0 0; color: var(--color-muted); font-size: 13px; }
+  .os-cart__recurring { margin: 4px 0 0; font-size: 13px; color: var(--color-text-secondary); text-align: right; }
+  .os-badge {
+    align-self: flex-start; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: var(--color-sunken); color: var(--color-text) !important; letter-spacing: 0.01em;
+  }
+  .os-cart__checkout { width: 100%; justify-content: center; margin-top: 16px; }
+</style>

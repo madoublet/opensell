@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppDef } from "@storerig/data";
+import type { AppDef } from "@opensell/data";
 import { api } from "../lib/client.ts";
 import { AppView } from "./kit/AppView.tsx";
 import { AgentPane } from "./panes/AgentPane.tsx";
@@ -10,19 +10,28 @@ import { ProductsView } from "./panes/ProductsView.tsx";
 import { AppsView } from "./panes/AppsView.tsx";
 import { ThemesView } from "./panes/ThemesView.tsx";
 import { SettingsView } from "./panes/SettingsView.tsx";
+import { HistoryView } from "./panes/HistoryView.tsx";
+import { CustomersView } from "./panes/CustomersView.tsx";
 import { WebsiteView } from "./panes/WebsiteView.tsx";
 import { readAgentWidth, ResizeHandle } from "./ResizeHandle.tsx";
 
+function sectionFromHash(): Section {
+  const hash = location.hash.slice(1);
+  const renamed: Record<string, Section> = { payments: "products", inbox: "orders" };
+  return ((renamed[hash] ?? hash) as Section) || "home";
+}
+
 export function App({ storeName: envStoreName }: { storeName: string }) {
   // The open section lives in the URL hash so reloads and links keep their place.
-  const [section, setSectionState] = useState<Section>(() => {
-    const hash = location.hash.slice(1);
-    const renamed: Record<string, Section> = { payments: "products", inbox: "orders" };
-    return ((renamed[hash] ?? hash) as Section) || "home";
-  });
+  const [section, setSectionState] = useState<Section>(sectionFromHash);
   const setSection = useCallback((s: Section) => {
     setSectionState(s);
     history.replaceState(null, "", `#${s}`);
+  }, []);
+  useEffect(() => {
+    const onHash = () => setSectionState(sectionFromHash());
+    addEventListener("hashchange", onHash);
+    return () => removeEventListener("hashchange", onHash);
   }, []);
   // Bumped whenever the agent changes something, so the open view refetches.
   const [version, setVersion] = useState(0);
@@ -57,6 +66,8 @@ export function App({ storeName: envStoreName }: { storeName: string }) {
   else if (section === "themes") view = <ThemesView storeName={storeName} onApplied={refresh} />;
   else if (section === "apps") view = <AppsView />;
   else if (section === "settings") view = <SettingsView onSaved={refresh} />;
+  else if (section === "customers") view = <CustomersView version={version} />;
+  else if (section === "history") view = <HistoryView version={version} onChange={refresh} />;
   else view = <HomeView storeName={storeName} version={version} onNavigate={setSection} />;
 
   return (

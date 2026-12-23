@@ -1,8 +1,8 @@
 ---
-// Added by StoreRig: product page. Add to cart dispatches storerig:cart:add with the chosen quantity.
+// Added by Open Sell: product page. Add to cart dispatches opensell:cart:add with the chosen quantity.
 import Base from "../../layouts/Base.astro";
-import ProductCard from "../../components/storerig/ProductCard.astro";
-import { formatPrice, listCatalog } from "../../lib/storerig/stripe";
+import ProductCard from "../../components/opensell/ProductCard.astro";
+import { formatPrice, listCatalog } from "../../lib/opensell/stripe";
 
 export const prerender = false;
 const all = await listCatalog().catch(() => []);
@@ -13,32 +13,74 @@ const paragraphs = (product.description ?? "").split(/\n\s*\n/).filter((p) => p.
 ---
 
 <Base title={product.name} pageTitle={product.name} description={product.description} image={product.images[0] ?? null}>
-  <section class="section sr-pdp">
+  <section class="section os-pdp">
     <div class="container">
-      <a href="/shop" class="sr-pdp__back"><span aria-hidden="true">←</span> Shop</a>
-      <div class="sr-pdp__grid">
-        <div class="sr-pdp__gallery">
+      <a href="/shop" class="os-pdp__back"><span aria-hidden="true">←</span> Shop</a>
+      <div class="os-pdp__grid">
+        <div class="os-pdp__gallery">
           {
             product.images.length ? (
-              product.images.slice(0, 4).map((src, i) => <img src={src} alt={i === 0 ? product.name : ""} loading={i === 0 ? "eager" : "lazy"} />)
+              <>
+                <img class="os-pdp__main" src={product.images[0]} alt={product.name} data-main />
+                {product.images.length > 1 && (
+                  <div class="os-pdp__thumbs" role="list">
+                    {product.images.slice(0, 8).map((src, i) => (
+                      <button type="button" role="listitem" class={i === 0 ? "is-on" : ""} data-thumb={src} aria-label={`Photo ${i + 1}`}>
+                        <img src={src} alt="" loading="lazy" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
             ) : (
-              <div class="sr-pdp__placeholder" aria-hidden="true">{product.name.slice(0, 1)}</div>
+              <div class="os-pdp__placeholder" aria-hidden="true">{product.name.slice(0, 1)}</div>
             )
           }
         </div>
-        <div class="sr-pdp__info">
-          <h1 class="sr-pdp__name">{product.name}</h1>
-          <p class="sr-pdp__price">{formatPrice(product)}</p>
-          {paragraphs.map((p) => <p class="sr-pdp__desc">{p}</p>)}
-          <div class="sr-pdp__buy" data-product={product.id}>
-            <div class="sr-pdp__qty" role="group" aria-label="Quantity">
-              <button type="button" data-step="-1" aria-label="One fewer">−</button>
-              <span data-qty>1</span>
-              <button type="button" data-step="1" aria-label="One more">+</button>
+        <div class="os-pdp__info">
+          <h1 class="os-pdp__name">{product.name}</h1>
+          <p class="os-pdp__price" data-price>{formatPrice(product)}</p>
+          <p class="os-pdp__stock" data-stock hidden={!(product.soldOut || (product.variants.length === 0 && product.stock !== null && product.stock <= 5))}>
+            {product.soldOut ? "Sold out" : product.stock !== null && product.variants.length === 0 ? `Only ${product.stock} left` : ""}
+          </p>
+          {paragraphs.map((p) => <p class="os-pdp__desc">{p}</p>)}
+          <div class="os-pdp__buy" data-product={product.id} data-variants={JSON.stringify(product.variants)} data-stock={product.variants.length ? "" : String(product.stock ?? "")}>
+            {
+              product.options.map((o) => (
+                <fieldset class="os-pdp__option" data-option={o.name}>
+                  <legend>{o.name}</legend>
+                  <div class="os-pdp__values">
+                    {o.values.map((v) => (
+                      <label>
+                        <input type="radio" name={`os-opt-${o.name}`} value={v} />
+                        <span>{v}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ))
+            }
+            <div class="os-pdp__row">
+              <div class="os-pdp__qty" role="group" aria-label="Quantity">
+                <button type="button" data-step="-1" aria-label="One fewer">−</button>
+                <span data-qty>1</span>
+                <button type="button" data-step="1" aria-label="One more">+</button>
+              </div>
+              <button type="button" class="btn btn-primary btn-lg os-pdp__add" disabled={product.options.length > 0 || product.soldOut}>
+                {product.soldOut ? "Sold out" : product.options.length > 0 ? `Choose ${product.options.map((o) => o.name.toLowerCase()).join(" and ")}` : "Add to cart"}
+              </button>
             </div>
-            <button type="button" class="btn btn-primary btn-lg sr-pdp__add">Add to cart</button>
           </div>
-          <ul class="sr-pdp__perks">
+          {
+            product.features.length > 0 && (
+              <ul class="os-pdp__features">
+                {product.features.map((f) => (
+                  <li>{f}</li>
+                ))}
+              </ul>
+            )
+          }
+          <ul class="os-pdp__perks">
             <li>Secure checkout with Stripe</li>
             <li>Taxes and shipping calculated at checkout</li>
           </ul>
@@ -46,9 +88,9 @@ const paragraphs = (product.description ?? "").split(/\n\s*\n/).filter((p) => p.
       </div>
       {
         more.length > 0 && (
-          <div class="sr-pdp__more">
-            <h2 class="sr-products__title">You might also like</h2>
-            <div class="sr-grid" style="--sr-cols: 4">{more.map((p) => <ProductCard product={p} />)}</div>
+          <div class="os-pdp__more">
+            <h2 class="os-products__title">You might also like</h2>
+            <div class="os-grid" style="--os-cols: 4">{more.map((p) => <ProductCard product={p} />)}</div>
           </div>
         )
       }
@@ -57,39 +99,116 @@ const paragraphs = (product.description ?? "").split(/\n\s*\n/).filter((p) => p.
 </Base>
 
 <script>
-  for (const buy of document.querySelectorAll<HTMLElement>(".sr-pdp__buy")) {
+  import type { CatalogVariant } from "../../lib/opensell/stripe";
+
+  const money = (amount: number, currency: string, interval: string | null) =>
+    new Intl.NumberFormat(undefined, { style: "currency", currency: currency.toUpperCase() }).format(amount / 100) + (interval ? ` / ${interval}` : "");
+
+  const main = document.querySelector<HTMLImageElement>("[data-main]");
+  const thumbs = [...document.querySelectorAll<HTMLButtonElement>("[data-thumb]")];
+  const show = (src: string) => {
+    if (main) main.src = src;
+    thumbs.forEach((t) => t.classList.toggle("is-on", t.dataset.thumb === src));
+  };
+  thumbs.forEach((t) => t.addEventListener("click", () => show(t.dataset.thumb!)));
+
+  for (const buy of document.querySelectorAll<HTMLElement>(".os-pdp__buy")) {
+    const variants: CatalogVariant[] = JSON.parse(buy.dataset.variants ?? "[]");
+    const fieldsets = [...buy.querySelectorAll<HTMLFieldSetElement>("[data-option]")];
+    const addButton = buy.querySelector<HTMLButtonElement>(".os-pdp__add")!;
+    const priceEl = document.querySelector<HTMLElement>("[data-price]");
     const qtyEl = buy.querySelector<HTMLElement>("[data-qty]")!;
+    const stockEl = document.querySelector<HTMLElement>("[data-stock]");
     let qty = 1;
+    let item: string | null = variants.length ? null : buy.dataset.product!;
+    // Units left for what's chosen (null: not tracked); caps the quantity.
+    let left: number | null = buy.dataset.stock ? Number(buy.dataset.stock) : null;
+
+    const chosen = () => Object.fromEntries(fieldsets.map((f) => [f.dataset.option!, f.querySelector<HTMLInputElement>("input:checked")?.value ?? ""]));
+    const update = () => {
+      if (!variants.length) return;
+      const choice = chosen();
+      // Grey out values that don't exist with the other choices made so far.
+      for (const f of fieldsets) {
+        for (const input of f.querySelectorAll<HTMLInputElement>("input")) {
+          const trial = { ...choice, [f.dataset.option!]: input.value };
+          // Values that don't exist with the other choices, or are sold out, can't be picked.
+          input.disabled = !variants.some((v) => v.stock !== 0 && Object.entries(trial).every(([k, val]) => !val || v.options[k] === val));
+        }
+      }
+      const match = variants.find((v) => Object.entries(choice).every(([k, val]) => v.options[k] === val));
+      const available = match && match.stock !== 0;
+      item = available ? match.id : null;
+      left = match?.stock ?? null;
+      addButton.disabled = !available;
+      addButton.textContent = available ? "Add to cart" : match ? "Sold out" : Object.values(choice).every(Boolean) ? "Not available" : addButton.textContent;
+      if (stockEl) {
+        stockEl.hidden = !(match && match.stock !== null && match.stock <= 5);
+        stockEl.textContent = match?.stock === 0 ? "Sold out" : `Only ${match?.stock} left`;
+      }
+      if (left !== null && qty > Math.max(1, left)) {
+        qty = Math.max(1, left);
+        qtyEl.textContent = String(qty);
+      }
+      if (match && priceEl) priceEl.textContent = money(match.unitAmount, match.currency, match.interval);
+      if (match?.image) show(match.image);
+    };
+    fieldsets.forEach((f) => f.addEventListener("change", update));
+    // Preselect options that only have one value.
+    for (const f of fieldsets) {
+      const inputs = f.querySelectorAll<HTMLInputElement>("input");
+      if (inputs.length === 1) inputs[0]!.checked = true;
+    }
+    update();
+
     buy.querySelectorAll<HTMLButtonElement>("[data-step]").forEach((b) =>
       b.addEventListener("click", () => {
-        qty = Math.min(99, Math.max(1, qty + Number(b.dataset.step)));
+        qty = Math.min(left ?? 99, 99, Math.max(1, qty + Number(b.dataset.step)));
         qtyEl.textContent = String(qty);
       }),
     );
-    buy.querySelector(".sr-pdp__add")!.addEventListener("click", () =>
-      buy.dispatchEvent(new CustomEvent("storerig:cart:add", { bubbles: true, detail: { product: buy.dataset.product, quantity: qty } })),
-    );
+    addButton.addEventListener("click", () => {
+      if (!item) return;
+      buy.dispatchEvent(new CustomEvent("opensell:cart:add", { bubbles: true, detail: { product: item, quantity: qty } }));
+    });
   }
 </script>
 
 <style is:global>
-  .sr-pdp { padding-top: clamp(24px, 4vw, 48px); }
-  .sr-pdp__back { display: inline-flex; gap: 6px; margin-bottom: 24px; color: var(--color-text-secondary); text-decoration: none; font-size: 14px; }
-  .sr-pdp__grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: start; }
-  @media (max-width: 860px) { .sr-pdp__grid { grid-template-columns: 1fr; } }
-  .sr-pdp__gallery { display: grid; gap: 12px; }
-  .sr-pdp__gallery img, .sr-pdp__placeholder { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-lg, 18px); background: var(--color-sunken); }
-  .sr-pdp__placeholder { display: grid; place-items: center; font-family: var(--font-display); font-size: clamp(80px, 14vw, 180px); font-weight: 600; color: color-mix(in srgb, var(--color-text) 12%, transparent); }
-  .sr-pdp__info { position: sticky; top: 112px; display: flex; flex-direction: column; gap: 16px; }
-  .sr-pdp__name { margin: 0; font-family: var(--font-display); font-weight: var(--font-weight-display); font-size: clamp(32px, 4vw, 52px); letter-spacing: var(--tracking-tight); line-height: 1.02; }
-  .sr-pdp__price { margin: 0; font-size: 20px; font-variant-numeric: tabular-nums; }
-  .sr-pdp__desc { margin: 0; color: var(--color-text-secondary); line-height: var(--leading-normal, 1.6); }
-  .sr-pdp__buy { display: flex; gap: 12px; margin-top: 8px; }
-  .sr-pdp__qty { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--color-border-strong); border-radius: 999px; }
-  .sr-pdp__qty button { width: 36px; height: 36px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 18px; cursor: pointer; }
-  .sr-pdp__qty button:hover { background: var(--color-sunken); }
-  .sr-pdp__qty span { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
-  .sr-pdp__add { flex: 1; justify-content: center; }
-  .sr-pdp__perks { margin: 8px 0 0; padding: 16px 0 0; border-top: 1px solid var(--color-border); list-style: none; display: grid; gap: 6px; color: var(--color-text-secondary); font-size: 14px; }
-  .sr-pdp__more { margin-top: clamp(64px, 9vw, 120px); display: grid; gap: 24px; }
+  .os-pdp { padding-top: clamp(24px, 4vw, 48px); }
+  .os-pdp__back { display: inline-flex; gap: 6px; margin-bottom: 24px; color: var(--color-text-secondary); text-decoration: none; font-size: 14px; }
+  .os-pdp__grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: start; }
+  @media (max-width: 860px) { .os-pdp__grid { grid-template-columns: 1fr; } }
+  .os-pdp__gallery { display: grid; gap: 12px; }
+  .os-pdp__main, .os-pdp__placeholder { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-lg, 18px); background: var(--color-sunken); }
+  .os-pdp__thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; }
+  .os-pdp__thumbs button { padding: 0; aspect-ratio: 1; border: 2px solid transparent; border-radius: var(--radius, 12px); overflow: hidden; background: var(--color-sunken); cursor: pointer; }
+  .os-pdp__thumbs button.is-on { border-color: var(--color-text); }
+  .os-pdp__thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .os-pdp__option { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+  .os-pdp__option legend { padding: 0; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+  .os-pdp__values { display: flex; flex-wrap: wrap; gap: 8px; }
+  .os-pdp__values label { position: relative; }
+  .os-pdp__values input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+  .os-pdp__values span { display: inline-flex; min-width: 44px; justify-content: center; padding: 9px 14px; border: 1px solid var(--color-border-strong); border-radius: var(--radius, 12px); font-size: 14px; }
+  .os-pdp__values input:checked + span { border-color: var(--color-text); background: var(--color-text); color: var(--color-bg); }
+  .os-pdp__values input:focus-visible + span { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+  .os-pdp__values input:disabled + span { opacity: 0.35; text-decoration: line-through; }
+  .os-pdp__row { display: flex; gap: 12px; }
+  .os-pdp__features { list-style: disc; margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; line-height: 1.5; }
+  .os-pdp__placeholder { display: grid; place-items: center; font-family: var(--font-display); font-size: clamp(80px, 14vw, 180px); font-weight: 600; color: color-mix(in srgb, var(--color-text) 12%, transparent); }
+  .os-pdp__info { position: sticky; top: 112px; display: flex; flex-direction: column; gap: 16px; }
+  .os-pdp__name { margin: 0; font-family: var(--font-display); font-weight: var(--font-weight-display); font-size: clamp(32px, 4vw, 52px); letter-spacing: var(--tracking-tight); line-height: 1.02; }
+  .os-pdp__price { margin: 0; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .os-pdp__stock { margin: -8px 0 0; font-size: 14px; font-weight: 500; color: var(--color-accent, var(--color-text)); }
+  .os-pdp__stock[hidden] { display: none; }
+  .os-pdp__desc { margin: 0; color: var(--color-text-secondary); line-height: var(--leading-normal, 1.6); }
+  .os-pdp__buy { display: grid; gap: 18px; margin-top: 8px; }
+  .os-pdp__qty { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--color-border-strong); border-radius: 999px; }
+  .os-pdp__qty button { width: 36px; height: 36px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 18px; cursor: pointer; }
+  .os-pdp__qty button:hover { background: var(--color-sunken); }
+  .os-pdp__qty span { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
+  .os-pdp__add { flex: 1; justify-content: center; }
+  .os-pdp__perks { margin: 8px 0 0; padding: 16px 0 0; border-top: 1px solid var(--color-border); list-style: none; display: grid; gap: 6px; color: var(--color-text-secondary); font-size: 14px; }
+  .os-pdp__more { margin-top: clamp(64px, 9vw, 120px); display: grid; gap: 24px; }
 </style>

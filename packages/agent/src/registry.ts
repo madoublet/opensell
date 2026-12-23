@@ -19,7 +19,7 @@ export function createSpecialists(env: Record<string, string | undefined>): { bu
     builder:
       builderModel === "off"
         ? null
-        : new OpenAICompatibleProvider({ name: "openrouter", baseUrl: "https://openrouter.ai/api/v1", apiKey, model: builderModel, headers: { "X-Title": "StoreRig" } }),
+        : new OpenAICompatibleProvider({ name: "openrouter", baseUrl: "https://openrouter.ai/api/v1", apiKey, model: builderModel, headers: { "X-Title": "Open Sell" } }),
     designer: imageModel === "off" ? null : new OpenRouterImageGenerator({ apiKey, model: imageModel }),
   };
 }
@@ -36,7 +36,7 @@ export function createProvider(env: Record<string, string | undefined>): ModelPr
         baseUrl: "https://openrouter.ai/api/v1",
         apiKey: env.OPENROUTER_API_KEY ?? env.OPENROUTER_KEY,
         model: env.OPENROUTER_MODEL || "anthropic/claude-haiku-5.5",
-        headers: { "X-Title": "StoreRig" },
+        headers: { "X-Title": "Open Sell" },
       });
     case "openai-compatible": // Ollama, LM Studio, vLLM, …
       if (!env.AI_BASE_URL || !env.AI_MODEL) throw new Error("Set AI_BASE_URL and AI_MODEL for the openai-compatible provider");

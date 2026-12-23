@@ -1,5 +1,5 @@
 {
-  "name": "@storerig/harness",
+  "name": "@opensell/harness",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
   "dependencies": {
     "@astrojs/node": "^11.2.2",
     "@astrojs/react": "^7.1.11",
-    "@storerig/agent": "workspace:*",
-    "@storerig/data": "workspace:*",
+    "@opensell/agent": "workspace:*",
+    "@opensell/data": "workspace:*",
     "astro": "^7.5.3",
     "better-sqlite3": "^13.2.0",
     "react": "^19.3.1",

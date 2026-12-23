@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { runTool } from "../run-tool.ts";
-import type { CallUsage, ModelProvider, ToolAction, TurnInput, TurnResult } from "../types.ts";
+import { KEEP_RECENT_IMAGE_MESSAGES, type CallUsage, type ModelProvider, type ToolAction, type TurnInput, type TurnResult } from "../types.ts";
 
 const MAX_ITERATIONS = 12;
 
@@ -24,9 +24,11 @@ interface ChatUsage {
   cost?: number; // OpenRouter: actual USD charged for the call
 }
 
+type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content: string | null;
+  content: string | ContentPart[] | null;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   [extra: string]: unknown; // provider extras (e.g. OpenRouter reasoning_details) are passed back untouched
@@ -50,7 +52,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 
   async runTurn(input: TurnInput): Promise<TurnResult> {
-    const messages: ChatMessage[] = [...(input.transcript as ChatMessage[]), { role: "user", content: input.message }];
+    const content: ChatMessage["content"] = input.images?.length
+      ? [{ type: "text", text: input.message }, ...input.images.map((i) => ({ type: "image_url" as const, image_url: { url: `data:${i.mimeType};base64,${i.data}` } }))]
+      : input.message;
+    const messages: ChatMessage[] = [...dropOldImages(input.transcript as ChatMessage[]), { role: "user", content }];
     const toolsByName = new Map(input.tools.map((t) => [t.name, t]));
     const tools = input.tools.map((t) => {
       const { $schema: _, ...parameters } = z.toJSONSchema(t.input, { io: "input" });
@@ -64,7 +69,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       input.onEvent?.({ type: "usage", usage: await this.callUsage(model, usage) });
 
       if (!message.tool_calls?.length) {
-        return { text: (message.content ?? "").trim(), transcript: messages, actions };
+        return { text: textOf(message.content).trim(), transcript: messages, actions };
       }
 
       const results = await Promise.all(
@@ -92,7 +97,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
   private async complete(messages: ChatMessage[], tools: unknown[]) {
     if (!this.opts.apiKey) {
-      throw new Error(`The AI provider isn't set up yet. Add an API key for ${this.name} to the .env file and restart StoreRig.`);
+      throw new Error(`The AI provider isn't set up yet. Add an API key for ${this.name} to the .env file and restart Open Sell.`);
     }
     const res = await fetch(`${this.opts.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
@@ -148,4 +153,23 @@ export class OpenAICompatibleProvider implements ModelProvider {
       .catch(() => new Map());
     return this.prices;
   }
+}
+
+function textOf(content: ChatMessage["content"]): string {
+  if (typeof content === "string") return content;
+  return (content ?? []).map((p) => (p.type === "text" ? p.text : "")).join("");
+}
+
+/** Keeps images only in the most recent messages that have them; older ones become a short note. */
+function dropOldImages(messages: ChatMessage[]): ChatMessage[] {
+  let kept = 0;
+  return [...messages]
+    .reverse()
+    .map((m) => {
+      if (m.role !== "user" || !Array.isArray(m.content) || !m.content.some((p) => p.type === "image_url")) return m;
+      if (++kept <= KEEP_RECENT_IMAGE_MESSAGES) return m;
+      const n = m.content.filter((p) => p.type === "image_url").length;
+      return { ...m, content: [...m.content.filter((p) => p.type === "text"), { type: "text" as const, text: `[${n} image${n > 1 ? "s" : ""} shared earlier, no longer attached]` }] };
+    })
+    .reverse();
 }

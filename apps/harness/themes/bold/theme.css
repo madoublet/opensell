@@ -1,10 +1,10 @@
 /*
-  StoreRig "Bold" theme: streetwear energy layered on the EmDash marketing template's
+  Open Sell "Bold" theme: streetwear energy layered on the EmDash marketing template's
   tokens. Condensed uppercase headlines (Anton, loaded as --font-display), Space Grotesk
   text, off-white and black with an electric volt accent, hard square edges.
 */
 :root {
-  /* Typefaces (loaded from Google Fonts by StoreRig alongside this stylesheet) */
+  /* Typefaces (loaded from Google Fonts by Open Sell alongside this stylesheet) */
   --font-body: "Space Grotesk", system-ui, sans-serif;
   --font-display: "Anton", sans-serif;
   --font-heading: var(--font-body);
@@ -51,7 +51,7 @@
   --shadow-glass: 0 0 0 2px var(--color-border-strong);
 }
 
-.display, .section-headline, .sr-products__title, .sr-shop__title, .sr-pdp__name, .sr-cart__head h2 {
+.display, .section-headline, .os-products__title, .os-shop__title, .os-pdp__name, .os-cart__head h2 {
   font-family: var(--font-display);
   text-transform: uppercase;
   font-style: normal;
@@ -62,7 +62,7 @@
 .btn-primary { box-shadow: 4px 4px 0 0 var(--color-accent); }
 .btn-primary:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 0 var(--color-accent); }
 .site-header .nav { border: 2px solid var(--color-border-strong); }
-.sr-card__media { border: 2px solid var(--color-border-strong); }
-.sr-card__name { text-transform: uppercase; font-weight: 600; letter-spacing: 0.02em; }
-.sr-card__add { border-radius: 0; border-width: 2px; border-color: var(--color-border-strong); }
-.sr-cart-count { border-radius: 0; background: var(--color-accent); color: #0b0b0b; }
+.os-card__media { border: 2px solid var(--color-border-strong); }
+.os-card__name { text-transform: uppercase; font-weight: 600; letter-spacing: 0.02em; }
+.os-card__add { border-radius: 0; border-width: 2px; border-color: var(--color-border-strong); }
+.os-cart-count { border-radius: 0; background: var(--color-accent); color: #0b0b0b; }

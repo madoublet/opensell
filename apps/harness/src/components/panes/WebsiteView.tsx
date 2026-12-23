@@ -67,7 +67,7 @@ export function WebsiteView({ version }: { version: number }) {
             <span className="spinner" aria-hidden="true" />
             {site.step || "Checking your website…"}
           </h3>
-          <p>StoreRig is setting up an EmDash site for you. You can keep working in the meantime.</p>
+          <p>Open Sell is setting up an EmDash site for you. You can keep working in the meantime.</p>
         </div>
       )}
 
@@ -91,8 +91,8 @@ export function WebsiteView({ version }: { version: number }) {
         <div className="card empty">
           <h3>Your site isn't responding</h3>
           <p>
-            StoreRig is connected to the EmDash site at <code>{data.siteUrl}</code> (<code>EMDASH_URL</code> in{" "}
-            <code>.env</code>). Check that it's running, or clear <code>EMDASH_URL</code> to let StoreRig create a site for you.
+            Open Sell is connected to the EmDash site at <code>{data.siteUrl}</code> (<code>EMDASH_URL</code> in{" "}
+            <code>.env</code>). Check that it's running, or clear <code>EMDASH_URL</code> to let Open Sell create a site for you.
           </p>
         </div>
       )}

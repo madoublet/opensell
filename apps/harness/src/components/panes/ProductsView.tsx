@@ -1,14 +1,30 @@
 import { useState } from "react";
-import type { Product } from "@storerig/data";
+import type { Product } from "@opensell/data";
 import { api, money } from "../../lib/client.ts";
 import { Icon } from "../icons.tsx";
 import { ProductForm } from "./ProductForm.tsx";
 import { StripeSetup } from "./Setup.tsx";
 import { useFetch } from "./useFetch.ts";
 
-export function priceLabel(p: Pick<Product, "unitAmount" | "currency" | "interval">): string | null {
+/** "3 variants · 12 in stock · 1 sold out" */
+function productFacts(p: Product): string {
+  const parts: string[] = [];
+  if (p.variants.length) parts.push(`${p.variants.length} variant${p.variants.length === 1 ? "" : "s"}`);
+  if (p.trackInventory) {
+    const counts = p.variants.length ? p.variants.map((v) => v.stock) : [p.stock];
+    const known = counts.filter((n): n is number => n !== null);
+    const total = known.reduce((a, b) => a + b, 0);
+    const out = known.filter((n) => n === 0).length;
+    parts.push(known.length ? `${total} in stock` : "Stock not counted yet");
+    if (out) parts.push(p.variants.length ? `${out} sold out` : "Sold out");
+  }
+  return parts.join(" · ");
+}
+
+export function priceLabel(p: Pick<Product, "unitAmount" | "currency" | "interval"> & { variants?: Product["variants"] }): string | null {
   if (p.unitAmount == null) return null;
-  return money(p.unitAmount, p.currency) + (p.interval ? ` / ${p.interval}` : "");
+  const varies = (p.variants ?? []).some((v) => v.unitAmount !== p.unitAmount);
+  return (varies ? "From " : "") + money(p.unitAmount, p.currency) + (p.interval ? ` / ${p.interval}` : "");
 }
 
 /** The store's catalog, read live from Stripe (the system of record). */
@@ -40,6 +56,21 @@ export function ProductsView({ version, onChange }: { version: number; onChange:
 
   const products = data?.products ?? [];
   const unpriced = products.filter((p) => p.unitAmount == null).length;
+
+  // Editing happens on its own page, in place of the list.
+  if (editing !== undefined) {
+    return (
+      <ProductForm
+        key={editing?.id ?? "new"}
+        product={editing}
+        onClose={() => setEditing(undefined)}
+        onSaved={() => {
+          setEditing(undefined);
+          refresh();
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -84,6 +115,7 @@ export function ProductsView({ version, onChange }: { version: number; onChange:
                   )}
                   <span className="row-main">
                     <span className="row-title">{p.name}</span>
+                    {(p.variants.length > 0 || p.trackInventory) && <span className="row-sub">{productFacts(p)}</span>}
                     {p.description && <span className="row-sub clamp">{p.description}</span>}
                     {rowError?.id === p.id && <span className="row-sub warn">{rowError.message}</span>}
                   </span>
@@ -111,18 +143,6 @@ export function ProductsView({ version, onChange }: { version: number; onChange:
             );
           })}
         </ul>
-      )}
-
-      {editing !== undefined && (
-        <ProductForm
-          key={editing?.id ?? "new"}
-          product={editing}
-          onClose={() => setEditing(undefined)}
-          onSaved={() => {
-            setEditing(undefined);
-            refresh();
-          }}
-        />
       )}
     </>
   );

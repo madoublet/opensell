@@ -50,10 +50,24 @@ export interface SiteFormTable {
   updated_at: string;
 }
 
+export interface CheckpointTable {
+  id: string;
+  created_at: string;
+  label: string;
+  source: string;
+  session_id: string | null;
+  snapshot: string;
+  changes: string | null;
+  external: string | null;
+  undoes: string | null;
+  undone_by: string | null;
+}
+
 export interface Database {
   inbox_items: InboxItemTable;
   agent_sessions: AgentSessionTable;
   custom_apps: CustomAppTable;
   ai_usage: AiUsageTable;
   site_forms: SiteFormTable;
+  checkpoints: CheckpointTable;
 }

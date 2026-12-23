@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { AppsRepo, migrate, openSqlite, type CommerceProvider, type ContentProvider, type NewProduct, type ProductUpdate, type Block } from "@storerig/data";
+import { AppsRepo, MemoryCommerce, migrate, openSqlite, type ContentProvider, type NewProduct, type ProductUpdate, type Block } from "@opensell/data";
 import { storeTools } from "./tools.ts";
 
 function fakeContent() {
@@ -31,29 +31,41 @@ function fakeContent() {
 async function setup() {
   const created: NewProduct[] = [];
   const updated: ({ id: string } & ProductUpdate)[] = [];
-  const commerce: CommerceProvider = {
-    name: "fake",
-    listProducts: async () => [],
-    createProduct: async (p) => {
-      created.push(p);
-      return { id: "prod_1", name: p.name, description: null, active: true, priceId: "price_1", unitAmount: p.unitAmount, currency: p.currency, interval: null, images: [], checkoutUrl: null, dashboardUrl: "" };
-    },
-    updateProduct: async (id, u) => {
-      updated.push({ id, ...u });
-      return { id, name: u.name ?? "X", description: null, active: true, priceId: "price_2", unitAmount: u.unitAmount ?? null, currency: "usd", interval: null, images: [], checkoutUrl: null, dashboardUrl: "" };
-    },
-    createCheckoutLink: async (id) => `https://pay.example/${id}`,
-    listOrders: async () => [],
-    parseOrderWebhook: async () => null,
+  const commerce = new MemoryCommerce();
+  commerce.createProduct = async (p: NewProduct) => {
+    created.push(p);
+    return { id: "prod_1", name: p.name, description: null, active: true, features: [], shippable: null, trackInventory: false, stock: null, options: [], variants: [], priceId: "price_1", unitAmount: p.unitAmount, currency: p.currency, interval: null, images: [], checkoutUrl: null, dashboardUrl: "" };
   };
+  commerce.updateProduct = async (id: string, u: ProductUpdate) => {
+    updated.push({ id, ...u });
+    return { id, name: u.name ?? "X", description: null, active: true, features: [], shippable: null, trackInventory: false, stock: null, options: [], variants: [], priceId: "price_2", unitAmount: u.unitAmount ?? null, currency: "usd", interval: null, images: [], checkoutUrl: null, dashboardUrl: "" };
+  };
+  commerce.createCheckoutLink = async (id: string) => `https://pay.example/${id}`;
   const content = fakeContent();
   const db = openSqlite(":memory:");
   await migrate(db);
-  const tools = new Map(storeTools({ commerce, content, apps: new AppsRepo(db), cart: null, forms: null, themes: null, images: null, builder: null, styles: null, brand: null }).map((t) => [t.name, t]));
-  return { tools, created, updated };
+  const apps = new AppsRepo(db);
+  const tools = new Map(storeTools({ commerce, content, apps, cart: null, forms: null, themes: null, images: null, builder: null, styles: null, brand: null }).map((t) => [t.name, t]));
+  return { tools, created, updated, apps, commerce };
 }
 
 describe("storeTools", () => {
+  it("archives records by filter and adds people to customers without marketing consent", async () => {
+    const { tools, apps, commerce } = await setup();
+    await apps.create({
+      slug: "registrations", label: "Registrations", labelSingular: "registration",
+      fields: [{ slug: "name", label: "Name", type: "string" }, { slug: "email", label: "Email", type: "string", widget: "email" }],
+      view: { type: "table", columns: ["name"] },
+    });
+    await apps.createRecord("registrations", { name: "Ann", email: "ann@example.com" });
+    const run = (name: string, input: unknown) => tools.get(name)!.run(tools.get(name)!.input.parse(input), { emit: () => {} } as never);
+    expect(await run("add_records_to_customers", { app: "registrations", all: true })).toMatchObject({ added: 1 });
+    expect(commerce.customers[0]).toMatchObject({ email: "ann@example.com", marketingOptIn: false, source: "Registrations" });
+    await expect(run("archive_records", { app: "registrations" })).rejects.toThrow("Say which records");
+    expect(await run("archive_records", { app: "registrations", all: true })).toEqual({ archived: 1 });
+    expect(await apps.listRecords("registrations")).toEqual([]);
+  });
+
   it("create_product applies defaults and maps to the commerce provider", async () => {
     const { tools, created } = await setup();
     const tool = tools.get("create_product")!;

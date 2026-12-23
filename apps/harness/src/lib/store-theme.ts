@@ -1,22 +1,22 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Block, EmDashContent } from "@storerig/data";
+import type { Block, EmDashContent } from "@opensell/data";
 
 /**
- * StoreRig's default "Store" theme, layered on EmDash's marketing template when StoreRig
+ * Open Sell's default "Store" theme, layered on EmDash's marketing template when Open Sell
  * creates a site: a minimal retail stylesheet, Geist headlines, store page blocks, and
  * starter content (home with featured products, menus, contact page).
  */
 
-/** Page blocks the storefront kit renders (components in storefront/src/components/storerig). */
+/** Page blocks the storefront kit renders (components in storefront/src/components/opensell). */
 export const STORE_BLOCK_TYPES = [
   {
     def: {
-      slug: "storerig_products",
+      slug: "opensell_products",
       label: "Products",
       description: "A grid of products from your Stripe catalog, with add-to-cart buttons",
       icon: "shopping-bag",
-      category: "StoreRig",
+      category: "Open Sell",
       fields: [
         { slug: "headline", label: "Headline", type: "string" },
         { slug: "subheadline", label: "Subheadline", type: "text" },
@@ -28,31 +28,31 @@ export const STORE_BLOCK_TYPES = [
         { slug: "anchor_id", label: "Anchor ID (for links like /#featured)", type: "string" },
       ],
     },
-    component: { name: "StoreRigProducts", path: "./storerig/ProductsBlock.astro" },
+    component: { name: "OpenSellProducts", path: "./opensell/ProductsBlock.astro" },
   },
   {
     def: {
-      slug: "storerig_form",
+      slug: "opensell_form",
       label: "Form",
-      description: "A sign-up or enquiry form that saves into one of your StoreRig apps",
+      description: "A sign-up or enquiry form that saves into one of your Open Sell apps",
       icon: "clipboard-text",
-      category: "StoreRig",
+      category: "Open Sell",
       fields: [
         { slug: "headline", label: "Headline", type: "string" },
-        { slug: "form", label: "Form (its ID in StoreRig)", type: "string", required: true },
+        { slug: "form", label: "Form (its ID in Open Sell)", type: "string", required: true },
         { slug: "body", label: "Intro text (leave a blank line between paragraphs)", type: "text" },
         { slug: "anchor_id", label: "Anchor ID (for links like /#signup)", type: "string" },
       ],
     },
-    component: { name: "StoreRigForm", path: "./storerig/FormBlock.astro" },
+    component: { name: "OpenSellForm", path: "./opensell/FormBlock.astro" },
   },
   {
     def: {
-      slug: "storerig_html",
+      slug: "opensell_html",
       label: "Custom design",
       description: "A one-off section designed in HTML and CSS, for layouts no other block covers",
       icon: "code",
-      category: "StoreRig",
+      category: "Open Sell",
       fields: [
         { slug: "label", label: "Name (shown in the editor, e.g. Split hero)", type: "string" },
         { slug: "html", label: "HTML", type: "text", required: true },
@@ -60,7 +60,7 @@ export const STORE_BLOCK_TYPES = [
         { slug: "anchor_id", label: "Anchor ID (for links like /#story)", type: "string" },
       ],
     },
-    component: { name: "StoreRigHtml", path: "./storerig/HtmlBlock.astro" },
+    component: { name: "OpenSellHtml", path: "./opensell/HtmlBlock.astro" },
   },
 ] as const;
 
@@ -69,7 +69,7 @@ export interface Carry {
   tagline?: string | null;
   heroHeadline?: string;
   heroSubheadline?: string;
-  formBlock?: Block; // an existing storerig_form block to keep on the new home page
+  formBlock?: Block; // an existing opensell_form block to keep on the new home page
 }
 
 const key = (name: string) => `sr-${name}`;
@@ -92,7 +92,7 @@ export async function seedStoreContent(content: EmDashContent, siteDir: string, 
       primary_cta_url: "/shop",
     },
     {
-      _type: "storerig_products",
+      _type: "opensell_products",
       _version: 1,
       _key: key("featured"),
       headline: "Featured",
@@ -138,12 +138,9 @@ export async function seedStoreContent(content: EmDashContent, siteDir: string, 
       primary_cta_url: "/shop",
     },
   ];
-  await content.savePage("home", { title: "Home", blocks: home });
+  await upsertPage(content, "home", "Home", home);
 
-  await content
-    .savePage("contact", {
-      title: "Contact",
-      blocks: [
+  await upsertPage(content, "contact", "Contact", [
         {
           _type: "marketing_hero",
           _version: 1,
@@ -152,12 +149,29 @@ export async function seedStoreContent(content: EmDashContent, siteDir: string, 
           subheadline: "Questions about an order, sizing or anything else? We usually reply within one business day.",
           centered: true,
         },
-      ],
-    })
-    .catch(() => {});
+      ]).catch(() => {});
   await content.deletePage("pricing").catch(() => {}); // the template's SaaS pricing page
 
   await applyMenus(content, siteDir, storeMenus(Boolean(carry.formBlock)));
+}
+
+/** Saves a page, creating it if the site doesn't have it (a fresh site without sample content has no pages). */
+async function upsertPage(content: EmDashContent, slug: string, title: string, blocks: Block[]) {
+  const exists = (await content.listPages()).some((p) => p.slug === slug);
+  if (exists) await content.savePage(slug, { title, blocks });
+  else await content.createPage({ slug, title, blocks });
+}
+
+/** Registers the kit's page blocks (products grid, forms, custom design) with EmDash and allows them on pages. */
+export async function registerStoreBlocks(content: EmDashContent, log: (line: string) => void) {
+  for (const { def } of STORE_BLOCK_TYPES) {
+    try {
+      await content.ensureBlockType(def as unknown as Parameters<EmDashContent["ensureBlockType"]>[0]);
+      await content.allowBlockType("pages", "content", def.slug);
+    } catch (err) {
+      log(`Couldn't add the ${def.label} block type: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 }
 
 export interface MenuDef {

@@ -1,33 +1,35 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CartSettingsStore } from "./cart-settings.ts";
+import { MemorySiteConfig } from "./site-config.ts";
 
-const kitDefaults = JSON.parse(
-  readFileSync(new URL("../../../../apps/harness/storefront/src/storerig/cart.config.json", import.meta.url), "utf8"),
-);
+/** The drawer's built-in defaults (Cart.astro), used when the site has no saved cart settings. */
+const kitDefaults = (() => {
+  const source = readFileSync(new URL("../../../../apps/harness/storefront/src/components/opensell/Cart.astro", import.meta.url), "utf8");
+  const literal = /const defaults: CartConfig = (\{[\s\S]*?\n\});/.exec(source)?.[1];
+  if (!literal) throw new Error("Couldn't find the defaults in Cart.astro");
+  return new Function(`return (${literal})`)();
+})();
 
 describe("CartSettingsStore", () => {
-  it("defaults match the storefront kit's cart.config.json", () => {
-    const store = new CartSettingsStore(join(mkdtempSync(join(tmpdir(), "sr-")), "missing.json"));
-    expect(store.get()).toEqual(kitDefaults);
+  it("defaults match the storefront kit's drawer", async () => {
+    expect(await new CartSettingsStore(new MemorySiteConfig()).get()).toEqual(kitDefaults);
   });
 
-  it("merges colours, validates, and writes the file the drawer reads", () => {
-    const path = join(mkdtempSync(join(tmpdir(), "sr-")), "src/storerig/cart.config.json");
-    const store = new CartSettingsStore(path);
-    store.update({ title: "Your bag", colors: { accent: "#1eff7a" } });
-    const next = store.update({ colors: { accentText: "#041f10" }, freeShippingThreshold: 15000 });
+  it("merges colours, validates, and saves what the drawer reads", async () => {
+    const config = new MemorySiteConfig();
+    const store = new CartSettingsStore(config);
+    await store.update({ title: "Your bag", colors: { accent: "#1eff7a" } });
+    const next = await store.update({ colors: { accentText: "#041f10" }, freeShippingThreshold: 15000 });
     expect(next).toMatchObject({ title: "Your bag", freeShippingThreshold: 15000, colors: { accent: "#1eff7a", accentText: "#041f10", background: null } });
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(next);
-    expect(() => store.update({ width: 2000 })).toThrow();
-    expect(() => store.update({ colors: { accent: "red; background: url(x)" } })).toThrow();
+    expect(JSON.parse(config.values.get("cart")!)).toEqual(next);
+    await expect(store.update({ width: 2000 })).rejects.toThrow();
+    await expect(store.update({ colors: { accent: "red; background: url(x)" } })).rejects.toThrow();
   });
 
-  it("falls back to defaults when the file is unreadable", () => {
-    const path = join(mkdtempSync(join(tmpdir(), "sr-")), "cart.config.json");
-    writeFileSync(path, "{ not json");
-    expect(new CartSettingsStore(path).get().title).toBe("Your cart");
+  it("falls back to defaults when the saved value is unreadable", async () => {
+    const config = new MemorySiteConfig();
+    config.values.set("cart", "{ not json");
+    expect((await new CartSettingsStore(config).get()).title).toBe("Your cart");
   });
 });

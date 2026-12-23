@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CommerceProvider, Order } from "../commerce/types.ts";
+import { MemoryCommerce } from "../commerce/memory.ts";
 import { migrate, openSqlite, type Db } from "../db/index.ts";
 import { orderToInboxItem, syncOrders } from "./orders.ts";
 import { InboxRepo } from "./repo.ts";
@@ -9,6 +10,7 @@ const order: Order = {
   createdAt: new Date("2026-12-01T10:00:00Z"),
   amountTotal: 4500,
   currency: "usd",
+  customerId: "cus_1",
   customerEmail: "ella@example.com",
   customerName: "Ella B.",
   lineItems: [{ description: "Gift card", quantity: 2, amountTotal: 4500 }],
@@ -18,19 +20,7 @@ const order: Order = {
 };
 
 function fakeCommerce(orders: Order[]): CommerceProvider {
-  return {
-    name: "fake",
-    listProducts: async () => [],
-    createProduct: async () => {
-      throw new Error("unused");
-    },
-    updateProduct: async () => {
-      throw new Error("unused");
-    },
-    createCheckoutLink: async () => "",
-    listOrders: async () => orders,
-    parseOrderWebhook: async () => null,
-  };
+  return new MemoryCommerce({ orders });
 }
 
 describe("orderToInboxItem", () => {

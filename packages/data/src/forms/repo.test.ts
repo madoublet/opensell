@@ -45,5 +45,15 @@ describe("FormsRepo", () => {
     expect(pub?.fields.map((f) => f.slug)).toEqual(["email", "name"]);
     expect(pub).toMatchObject({ submitLabel: "Register" });
     expect(JSON.stringify(pub)).not.toContain("Registered"); // fixed values stay private
+    expect(pub?.consentLabel).toBe("Email me about new drops and offers"); // email forms offer the opt-in by default
+  });
+
+  it("records marketing consent only when the box is ticked, and hides it without an email", async () => {
+    await forms.save({ id: "drop-signup", app: "registrations", fields: ["name", "email"], fixed: { stage: "Registered" } });
+    expect((await forms.submit("drop-signup", { name: "A", email: "a@example.com" })).marketingOptIn).toBe(false);
+    expect((await forms.submit("drop-signup", { name: "B", email: "b@example.com", _marketing: true })).marketingOptIn).toBe(true);
+    await forms.save({ id: "drop-signup", app: "registrations", fields: ["name", "email"], fixed: { stage: "Registered" }, marketingConsent: null });
+    expect((await forms.submit("drop-signup", { name: "C", email: "c@example.com", _marketing: true })).marketingOptIn).toBe(false);
+    expect((await forms.publicForm("drop-signup"))?.consentLabel).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AppDef, AppRecord, FieldDef, RecordValue } from "@storerig/data";
+import type { AppDef, AppRecord, FieldDef, RecordValue } from "@opensell/data";
 import { api } from "../../lib/client.ts";
 import { Icon } from "../icons.tsx";
 import { localDate } from "./format.ts";
@@ -7,7 +7,7 @@ import { localDate } from "./format.ts";
 type Draft = Record<string, string | boolean>;
 
 /** Add/edit dialog generated from an app's fields. `record` null means a new record. */
-export function RecordForm(props: { app: AppDef; record: AppRecord | null; onClose: () => void; onSaved: () => void }) {
+export function RecordForm(props: { app: AppDef; record: AppRecord | null; canAddCustomers?: boolean; onClose: () => void; onSaved: () => void }) {
   const { app, record } = props;
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<Draft>(() => Object.fromEntries(app.fields.map((f) => [f.slug, toInput(f, record?.values[f.slug])])));
@@ -49,6 +49,25 @@ export function RecordForm(props: { app: AppDef; record: AppRecord | null; onClo
     }
   }
 
+  /** Archive/restore or add to customers, through the same endpoint as the bulk actions. */
+  async function act(action: "archive" | "restore" | "customers") {
+    if (!record) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ failed?: { reason: string }[]; skipped?: number }>(`/api/apps/${app.slug}/records/bulk`, {
+        method: "POST",
+        body: JSON.stringify({ action, ids: [record.id] }),
+      });
+      if (res.failed?.[0]) throw new Error(res.failed[0].reason);
+      if (res.skipped) throw new Error(`Add an email address to this ${app.labelSingular} first`);
+      props.onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  }
+
   const set = (key: string, value: string | boolean) => setDraft((d) => ({ ...d, [key]: value }));
 
   return (
@@ -61,6 +80,12 @@ export function RecordForm(props: { app: AppDef; record: AppRecord | null; onClo
           </button>
         </header>
         <div className="sheet-body">
+          {record && (record.customerId || record.archivedAt) && (
+            <div className="record-flags">
+              {record.customerId && <span className="pill pill--good">In customers</span>}
+              {record.archivedAt && <span className="pill">Archived {new Date(record.archivedAt).toLocaleDateString()}</span>}
+            </div>
+          )}
           {app.fields.map((f) => (
             <Field key={f.slug} field={f} value={draft[f.slug]!} onChange={(v) => set(f.slug, v)} />
           ))}
@@ -72,6 +97,17 @@ export function RecordForm(props: { app: AppDef; record: AppRecord | null; onClo
               Delete
             </button>
           )}
+          {record && (
+            <button type="button" className="link-button" onClick={() => act(record.archivedAt ? "restore" : "archive")} disabled={busy}>
+              {record.archivedAt ? "Restore" : "Archive"}
+            </button>
+          )}
+          {record && props.canAddCustomers && !record.customerId && (
+            <button type="button" className="link-button" onClick={() => act("customers")} disabled={busy}>
+              Add to customers
+            </button>
+          )}
+          <span className="sheet-foot__spacer" />
           <button type="submit" className="primary" disabled={busy}>
             {record ? "Save" : `Add ${app.labelSingular}`}
           </button>

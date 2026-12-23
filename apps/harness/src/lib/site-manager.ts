@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
-import type { Block, EmDashContent } from "@storerig/data";
-import { seedStoreContent, STORE_BLOCK_TYPES, type Carry } from "./store-theme.ts";
-import { listThemes, publishThemes, THEME_OVERRIDES_STUB, type ThemeInfo } from "./themes.ts";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import type { Block, EmDashContent, RemoteSiteConfig } from "@opensell/data";
+import { registerStoreBlocks, seedStoreContent, type Carry } from "./store-theme.ts";
+import { publishThemes, THEME_OVERRIDES_STUB } from "./themes.ts";
+import { installKit } from "./kit.ts";
 
 /** `npm create emdash@x` runs create-emdash@x. Pinned so fresh installs get a known-good template; bump deliberately. */
 const CREATE_EMDASH = "emdash@1.8.0";
@@ -14,7 +15,7 @@ const START_TIMEOUT_MS = 120_000;
 export type SiteStatus = "idle" | "creating" | "starting" | "running" | "error";
 
 export interface SiteState {
-  managed: boolean; // true when StoreRig creates and runs the site itself
+  managed: boolean; // true when Open Sell creates and runs the site itself
   status: SiteStatus;
   step: string; // human-readable progress for the Website pane
   error: string | null;
@@ -26,16 +27,16 @@ export interface SiteManagerOptions {
   port: number;
   template: string;
   content: EmDashContent;
-  harnessUrl: string; // where the site's server reaches StoreRig (form submissions)
   frameAncestors: string; // origins allowed to embed the site, i.e. the harness
-  kitDir: string; // StoreRig's storefront kit, copied into the site (apps/harness/storefront)
+  kitDir: string; // Open Sell's storefront kit, copied into the site (apps/harness/storefront)
   themesDir: string; // apps/harness/themes; the "store" theme is applied when the site is created
+  config: RemoteSiteConfig; // the site's Open Sell settings (theme, brand, custom CSS, cart, forms)
   storeName: string;
   siteEnv: Record<string, string | undefined>; // extra env for the site's server, e.g. STRIPE_SECRET_KEY
 }
 
 /**
- * Local/self-hosted only: when no EMDASH_URL is configured, StoreRig scaffolds an
+ * Local/self-hosted only: when no EMDASH_URL is configured, Open Sell scaffolds an
  * EmDash site with the official create-emdash CLI and runs its dev server, so the
  * merchant never has to set one up by hand.
  */
@@ -65,15 +66,14 @@ export class SiteManager {
   private async run(): Promise<void> {
     const { dir, port, template, content } = this.opts;
     try {
-      const needsRestart = this.installKit();
+      this.installKit();
       if (await content.isReachable()) {
-        if (!needsRestart) {
-          await this.registerBlocks();
-          await this.seedIfNeeded();
+        if (await this.settingsReachable()) {
+          await this.afterStart();
           return this.set("running", "");
         }
-        // New kit files need the server's env (e.g. the Stripe key): restart it once.
-        this.set("starting", "Adding your shop's cart…");
+        // The running server predates the kit's settings route or its env (OPENSELL_SECRET): restart it once.
+        this.set("starting", "Updating your website…");
         await this.exec("npx", ["astro", "dev", "stop"], dir).catch(() => {});
         await this.waitUntil(async () => !(await content.isReachable()), 15_000);
       }
@@ -87,15 +87,8 @@ export class SiteManager {
           dirname(dir),
         );
         this.set("creating", "Styling your store…");
-        publishThemes(dir, this.opts.themesDir);
         writeFileSync(join(dir, "src/styles/theme.css"), THEME_OVERRIDES_STUB);
-        const pending = this.pendingCarry;
-        this.pendingCarry = null;
-        if (pending?.cartConfig) {
-          mkdirSync(join(dir, "src/storerig"), { recursive: true });
-          writeFileSync(join(dir, "src/storerig/cart.config.json"), pending.cartConfig);
-        }
-        this.writeThemeState({ theme: "store", seeded: false, carry: pending?.carry });
+        this.writeThemeState({ theme: "store", seeded: false, carry: this.pendingCarry?.carry });
       }
 
       this.installKit();
@@ -111,8 +104,10 @@ export class SiteManager {
       const deadline = Date.now() + START_TIMEOUT_MS;
       while (Date.now() < deadline) {
         if (await content.isReachable()) {
-          await this.registerBlocks();
-          await this.seedIfNeeded();
+          if (!(await this.settingsReachable())) {
+            this.state.log.push("The website's Open Sell settings aren't reachable, so themes, brand colours and the cart may not apply");
+          }
+          await this.afterStart();
           return this.set("running", "");
         }
         if (exitError) throw new Error(exitError);
@@ -125,73 +120,74 @@ export class SiteManager {
     }
   }
 
-  /**
-   * Syncs the storefront kit into the site and adds the cart to the header.
-   * New kit files are copied; kit files StoreRig installed earlier are upgraded only if
-   * nobody has edited them since (tracked by hash in .storerig/kit.json), so the
-   * merchant's or a developer's changes always stick. Returns true when the site's
-   * server needs a restart to pick up its env (first install of the Stripe helpers).
-   */
-  private installKit(): boolean {
+  /** Syncs the storefront kit into the site (see kit.ts). */
+  private installKit() {
     const { dir, kitDir } = this.opts;
-    if (!existsSync(`${dir}/package.json`) || !existsSync(`${dir}/src`)) return false;
-    const manifestPath = join(dir, ".storerig/kit.json");
-    const manifest: { files: Record<string, string> } = existsSync(manifestPath)
-      ? JSON.parse(readFileSync(manifestPath, "utf8"))
-      : { files: {} };
-    let needsRestart = false;
-
-    for (const file of listFiles(join(kitDir, "src"))) {
-      const rel = relative(kitDir, file); // e.g. src/components/storerig/Cart.astro
-      const target = join(dir, rel);
-      const kit = readFileSync(file);
-      const kitHash = sha256(kit);
-      if (!existsSync(target)) {
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, kit);
-        manifest.files[rel] = kitHash;
-        if (rel.endsWith("lib/storerig/stripe.ts")) needsRestart = true;
-        continue;
-      }
-      const current = readFileSync(target);
-      const currentHash = sha256(current);
-      if (currentHash === kitHash) {
-        manifest.files[rel] = kitHash;
-        continue;
-      }
-      // Files from before the manifest existed count as untouched if they still carry the kit's marker.
-      const untouched = manifest.files[rel] ? manifest.files[rel] === currentHash : current.toString().includes("Added by StoreRig");
-      if (untouched) {
-        writeFileSync(target, kit);
-        manifest.files[rel] = kitHash;
-      } else if (manifest.files[rel] !== kitHash) {
-        // Only worth mentioning when there's actually a newer kit version being held back.
-        this.state.log.push(`Kept your edited ${rel} (StoreRig's newer version wasn't applied)`);
-      }
-    }
-
-    mkdirSync(dirname(manifestPath), { recursive: true });
-    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-    this.addCartToHeader();
-    this.addBlocksToRenderer();
-    publishThemes(dir, this.opts.themesDir); // keeps the site's copies in step with StoreRig's themes
-    // Sites themed before themes were served by the middleware had a theme compiled into
-    // src/styles/theme.css; that would fight the served theme, so hand the file back as overrides.
-    const overrides = join(dir, "src/styles/theme.css");
-    if (existsSync(overrides) && /^\/\*\s*StoreRig "[^"]+" theme/.test(readFileSync(overrides, "utf8"))) {
-      writeFileSync(overrides, THEME_OVERRIDES_STUB);
-    }
+    if (!existsSync(`${dir}/package.json`) || !existsSync(`${dir}/src`)) return;
+    installKit(dir, kitDir, (line) => this.state.log.push(line));
     this.secret();
-    return needsRestart;
+  }
+
+  /** True when the site's Open Sell settings route answers with our secret. */
+  private async settingsReachable(): Promise<boolean> {
+    try {
+      await this.opts.config.ping();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Once the site answers: block types, settings (themes, carried-over values), starter content. */
+  private async afterStart() {
+    await this.registerBlocks();
+    try {
+      await this.migrateFileSettings();
+      await publishThemes(this.opts.config, this.opts.themesDir);
+      const { theme } = await this.opts.config.get(["theme"]);
+      if (!theme) await this.opts.config.set({ theme: this.themeState()?.theme ?? "store" });
+      const pendingCart = this.pendingCarry?.cartConfig;
+      if (pendingCart) await this.opts.config.set({ cart: pendingCart });
+      this.pendingCarry = null;
+    } catch (err) {
+      this.state.log.push(`Couldn't update the website's Open Sell settings: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    await this.seedIfNeeded();
   }
 
   /**
-   * Shared secret the site's server sends with requests to StoreRig (see the kit's
-   * lib/storerig/harness.ts). Stored in the site so it survives restarts of either side.
+   * Sites from before settings lived in the site's database kept them as files. Moves any
+   * that the database doesn't have yet into it, then removes the old files.
+   */
+  private async migrateFileSettings() {
+    const { dir, config } = this.opts;
+    const legacy: [key: string, file: string][] = [
+      ["brand", "src/opensell/brand.json"],
+      ["brand.css", "public/opensell/brand.css"],
+      ["custom.css", "public/opensell/custom.css"],
+      ["cart", "src/opensell/cart.config.json"],
+    ];
+    const present = legacy.filter(([, file]) => existsSync(join(dir, file)));
+    if (present.length === 0) return;
+    const current = await config.get(present.map(([key]) => key));
+    const moved: Record<string, string> = {};
+    for (const [key, file] of present) if (current[key] === null) moved[key] = readFileSync(join(dir, file), "utf8");
+    const { theme } = await config.get(["theme"]);
+    const state = this.themeState();
+    if (!theme && state?.theme) moved.theme = state.theme;
+    await config.set(moved);
+    for (const [, file] of present) rmSync(join(dir, file), { force: true });
+    rmSync(join(dir, "public/opensell/themes"), { recursive: true, force: true }); // themes are served from settings now
+    this.state.log.push(`Moved ${Object.keys(moved).length} Open Sell settings into the website's database`);
+  }
+
+  /**
+   * Shared secret Open Sell sends to the site's /api/opensell/admin route (the site gets it as
+   * OPENSELL_SECRET). Stored in the site folder so it survives restarts of either side.
    */
   secret(): string | null {
     if (this.bridgeSecret) return this.bridgeSecret;
-    const file = join(this.opts.dir, ".storerig/harness.json");
+    const file = join(this.opts.dir, ".opensell/harness.json");
     if (!existsSync(join(this.opts.dir, "package.json"))) return null;
     let secret: string | undefined;
     try {
@@ -199,34 +195,26 @@ export class SiteManager {
     } catch {}
     secret ??= randomBytes(32).toString("hex");
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ url: this.opts.harnessUrl, secret }, null, 2) + "\n", { mode: 0o600 });
+    writeFileSync(file, JSON.stringify({ secret }, null, 2) + "\n", { mode: 0o600 });
     this.bridgeSecret = secret;
     return secret;
   }
 
-  /** Registers the kit's page blocks (products grid, forms) with EmDash and allows them on pages. */
   private async registerBlocks() {
-    for (const { def } of STORE_BLOCK_TYPES) {
-      try {
-        await this.opts.content.ensureBlockType(def as unknown as Parameters<EmDashContent["ensureBlockType"]>[0]);
-        await this.opts.content.allowBlockType("pages", "content", def.slug);
-      } catch (err) {
-        this.state.log.push(`Couldn't add the ${def.label} block type: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
+    await registerStoreBlocks(this.opts.content, (line) => this.state.log.push(line));
   }
 
   private themeState(): { theme: string; seeded: boolean; carry?: Carry } | null {
     try {
-      return JSON.parse(readFileSync(join(this.opts.dir, ".storerig/theme.json"), "utf8"));
+      return JSON.parse(readFileSync(join(this.opts.dir, ".opensell/theme.json"), "utf8"));
     } catch {
       return null;
     }
   }
 
   private writeThemeState(state: { theme: string; seeded: boolean; carry?: Carry }) {
-    mkdirSync(join(this.opts.dir, ".storerig"), { recursive: true });
-    writeFileSync(join(this.opts.dir, ".storerig/theme.json"), JSON.stringify(state, null, 2) + "\n");
+    mkdirSync(join(this.opts.dir, ".opensell"), { recursive: true });
+    writeFileSync(join(this.opts.dir, ".opensell/theme.json"), JSON.stringify(state, null, 2) + "\n");
   }
 
   /** Replaces the template's sample content with store starter content, once per new site. */
@@ -242,46 +230,35 @@ export class SiteManager {
     }
   }
 
-  /** Current theme id (from the site's .storerig/theme.json). */
-  currentTheme(): string | null {
-    return this.themeState()?.theme ?? null;
-  }
-
-  /** Switches the site's look. Instant: the site's middleware reads the choice on the next request. */
-  setTheme(id: string): ThemeInfo {
-    const theme = listThemes(this.opts.themesDir).find((t) => t.id === id);
-    if (!theme) throw new Error(`No theme called "${id}"`);
-    publishThemes(this.opts.dir, this.opts.themesDir);
-    const state = this.themeState() ?? { theme: id, seeded: true };
-    this.writeThemeState({ ...state, theme: id });
-    return theme;
-  }
-
   /**
    * Recreates the site on the default theme. The current site is moved aside to
-   * sites/<name>.backup-<timestamp>; its title, tagline, home hero copy, any StoreRig form
-   * on the home page and the cart settings carry over.
+   * sites/<name>.backup-<timestamp>; its title, tagline, home hero copy, any Open Sell form
+   * on the home page and the cart settings carry over, unless `fresh` (a brand-new store).
    */
-  async rebuild(): Promise<void> {
+  async rebuild(opts: { fresh?: boolean } = {}): Promise<void> {
     const { dir, content } = this.opts;
     const carry: Carry = {};
     let cartConfig: string | null = null;
-    if (await content.isReachable()) {
+    if (opts.fresh) {
+      if (await content.isReachable()) {
+        await this.exec("npx", ["astro", "dev", "stop"], dir).catch(() => {});
+        await this.waitUntil(async () => !(await content.isReachable()), 15_000);
+      }
+    } else if (await content.isReachable()) {
+      cartConfig = (await this.opts.config.get(["cart"]).catch(() => ({ cart: null }))).cart ?? null;
       try {
         Object.assign(carry, await content.getSettings());
         const home = await content.getPage("home");
         const hero = home.blocks.find((b) => b._type === "marketing_hero");
         if (typeof hero?.headline === "string") carry.heroHeadline = hero.headline;
         if (typeof hero?.subheadline === "string") carry.heroSubheadline = hero.subheadline;
-        carry.formBlock = home.blocks.find((b) => b._type === "storerig_form") as Block | undefined;
+        carry.formBlock = home.blocks.find((b) => b._type === "opensell_form") as Block | undefined;
       } catch (err) {
         this.state.log.push(`Couldn't read the old site's content: ${err instanceof Error ? err.message : String(err)}`);
       }
       await this.exec("npx", ["astro", "dev", "stop"], dir).catch(() => {});
       await this.waitUntil(async () => !(await content.isReachable()), 15_000);
     }
-    const configPath = join(dir, "src/storerig/cart.config.json");
-    if (existsSync(configPath)) cartConfig = readFileSync(configPath, "utf8");
     if (existsSync(dir)) renameSync(dir, `${dir}.backup-${new Date().toISOString().replace(/[:.]/g, "-")}`);
     this.bridgeSecret = null;
     this.pendingCarry = { carry, cartConfig };
@@ -289,47 +266,6 @@ export class SiteManager {
   }
 
   private pendingCarry: { carry: Carry; cartConfig: string | null } | null = null;
-
-  /** Maps the kit's page blocks to their components in the template's block renderer. */
-  private addBlocksToRenderer() {
-    const file = join(this.opts.dir, "src/components/MarketingBlocks.astro");
-    if (!existsSync(file)) return;
-    let source = readFileSync(file, "utf8");
-    const mapping = "defineBlockComponents<PageContentBlock>({";
-    if (!source.includes(mapping)) {
-      this.state.log.push("Couldn't find the block renderer in src/components/MarketingBlocks.astro, so StoreRig blocks won't render");
-      return;
-    }
-    const before = source;
-    for (const { def, component } of STORE_BLOCK_TYPES) {
-      if (source.includes(`${def.slug}: ${component.name}`)) continue;
-      // Both edits go in the frontmatter: the import after the existing imports, the entry into the mapping.
-      const importLine = `import ${component.name} from "${component.path}"; // added by StoreRig`;
-      if (!source.includes(importLine)) source = source.replace(/^(import [^\n]+\n)(?!import )/m, `$1${importLine}\n`);
-      source = source.replace(mapping, `${mapping}\n\t${def.slug}: ${component.name},`);
-    }
-    if (source !== before) writeFileSync(file, source);
-  }
-
-  /** Puts <StoreRigCart /> at the start of the template's header actions. Skips layouts it doesn't recognise. */
-  private addCartToHeader(): boolean {
-    const layout = join(this.opts.dir, "src/layouts/Base.astro");
-    if (!existsSync(layout)) return false;
-    const source = readFileSync(layout, "utf8");
-    if (source.includes("StoreRigCart")) return false;
-    const anchor = '<div class="nav__actions">';
-    const imports = source.indexOf("\n---", 3); // end of the frontmatter
-    if (!source.includes(anchor) || imports === -1) {
-      this.state.log.push("Couldn't find the header in src/layouts/Base.astro, so the cart button wasn't added");
-      return false;
-    }
-    const patched =
-      source.slice(0, imports) +
-      '\nimport StoreRigCart from "../components/storerig/Cart.astro"; // added by StoreRig' +
-      source.slice(imports).replace(anchor, `${anchor}\n\t\t\t\t\t<StoreRigCart />`);
-    writeFileSync(layout, patched);
-    return true;
-  }
 
   private async waitUntil(check: () => Promise<boolean>, timeoutMs: number) {
     const deadline = Date.now() + timeoutMs;
@@ -343,7 +279,13 @@ export class SiteManager {
   }
 
   private spawnLogged(cmd: string, args: string[], cwd: string) {
-    const env = { ...process.env, ...this.opts.siteEnv, CI: "1", STORERIG_FRAME_ANCESTORS: this.opts.frameAncestors };
+    const env = {
+      ...process.env,
+      ...this.opts.siteEnv,
+      CI: "1",
+      OPENSELL_FRAME_ANCESTORS: this.opts.frameAncestors,
+      OPENSELL_SECRET: this.secret() ?? undefined,
+    };
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const append = (chunk: Buffer) => {
       for (const line of chunk.toString().split(/\r?\n/)) {
@@ -363,12 +305,4 @@ export class SiteManager {
       child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`${cmd} ${args[0]} failed with code ${code}`))));
     });
   }
-}
-
-const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
-
-function listFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? listFiles(join(dir, e.name)) : [join(dir, e.name)],
-  );
 }

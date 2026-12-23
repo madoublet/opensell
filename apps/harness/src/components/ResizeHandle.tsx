@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-const STORAGE_KEY = "storerig.agentWidth";
+const STORAGE_KEY = "opensell.agentWidth";
 export const DEFAULT_AGENT_WIDTH = 360;
 const MIN = 280;
 const maxWidth = () => Math.max(MIN, Math.min(720, window.innerWidth - 520)); // leave room for menu + view

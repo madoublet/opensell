@@ -1,7 +1,9 @@
 import type { APIRoute } from "astro";
-import type { TurnEvent } from "@storerig/agent";
+import type { TurnEvent } from "@opensell/agent";
 import { agentTools, errorMessage, getContext, json } from "../../../lib/server.ts";
 import { builderPrompt, systemPrompt, type PromptContext } from "../../../lib/system-prompt.ts";
+import type { CheckpointView } from "../../../lib/history.ts";
+import type { ImageAttachment } from "@opensell/agent";
 
 /** The agent team (models), plus spend for this chat and today, overall and per agent. */
 export const GET: APIRoute = async ({ url }) => {
@@ -36,15 +38,26 @@ export type AgentRole = "assistant" | "designer" | "builder";
 export type AgentStreamEvent =
   | TurnEvent
   | { type: "done"; sessionId: string; text: string; agent: AgentRole }
+  | { type: "checkpoint"; checkpoint: CheckpointView }
   | { type: "error"; error: string };
 
 /**
  * Runs one agent turn. Responds with newline-delimited JSON so the agent pane can
  * show tool actions and token spend while the turn is still running.
  */
+const MAX_IMAGES = 4;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
 export const POST: APIRoute = async ({ request }) => {
-  const body = (await request.json()) as { sessionId?: string; message?: string; agent?: AgentRole };
-  const message = body.message?.trim();
+  const body = (await request.json()) as { sessionId?: string; message?: string; agent?: AgentRole; images?: ImageAttachment[] };
+  const images = body.images ?? [];
+  if (images.length > MAX_IMAGES) return json({ error: `Attach up to ${MAX_IMAGES} images at a time` }, 400);
+  for (const img of images) {
+    if (!IMAGE_TYPES.has(img?.mimeType) || typeof img.data !== "string") return json({ error: "Images must be PNG, JPEG, WebP or GIF" }, 400);
+    if (img.data.length * 0.75 > MAX_IMAGE_BYTES) return json({ error: "Each image must be under 5 MB" }, 400);
+  }
+  const message = body.message?.trim() || (images.length ? "Here's an image." : "");
   if (!message) return json({ error: "message is required" }, 400);
 
   const c = await getContext();
@@ -81,11 +94,14 @@ export const POST: APIRoute = async ({ request }) => {
           builder:
             "\n\nThe merchant has picked you, the Builder (a stronger model), to work with directly. Take on the request fully yourself.",
         };
-        const tools = agentTools(c, builderPrompt(promptContext)).filter((t) => role !== "builder" || t.name !== "ask_builder");
+        const tools = agentTools(c, builderPrompt(promptContext), images).filter((t) => role !== "builder" || t.name !== "ask_builder");
+        const toolsUsed: string[] = [];
+        const checkpointId = await c.history?.begin({ label: message, source: "agent", sessionId });
         const result = await provider.runTurn({
           system: systemPrompt(promptContext) + steer[role],
           transcript,
           message,
+          images,
           tools,
           onEvent: (e) => {
             if (e.type === "usage") {
@@ -94,6 +110,7 @@ export const POST: APIRoute = async ({ request }) => {
               pending.push(c.usage.record({ sessionId, provider: via ?? provider.name, ...e.usage, agent: by }));
               send({ type: "usage", usage: { ...e.usage, agent: by } }); // tagged, so live per-agent totals are right
             } else if (e.type === "action") {
+              if (e.action.ok) toolsUsed.push(e.action.tool);
               send({ type: "action", action: { ...e.action, input: undefined, result: undefined } });
             } else {
               send(e);
@@ -101,6 +118,8 @@ export const POST: APIRoute = async ({ request }) => {
           },
         });
         await c.sessions.save({ id: sessionId, provider: provider.name, transcript: result.transcript });
+        const checkpoint = await c.history?.finish(checkpointId ?? null, toolsUsed).catch(() => null);
+        if (checkpoint) send({ type: "checkpoint", checkpoint }); // lets the chat offer Undo
         send({ type: "done", sessionId, text: result.text, agent: role });
       } catch (err) {
         send({ type: "error", error: errorMessage(err) });

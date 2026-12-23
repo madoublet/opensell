@@ -17,7 +17,20 @@ export interface AppRecord {
   id: string;
   createdAt: string;
   updatedAt: string;
+  archivedAt: string | null; // archived records are hidden from views (and counts) until restored
+  customerId: string | null; // the commerce customer this record was added to
   values: Record<string, RecordValue>;
+}
+
+/** Which records a bulk action applies to. Every condition given must match. */
+export interface RecordFilter {
+  ids?: string[];
+  /** Created more than this many days ago. */
+  olderThanDays?: number;
+  /** Field values that must match exactly, e.g. { reg_status: "Not selected" }. */
+  where?: Record<string, string | number | boolean>;
+  /** Include already-archived records (for restoring). */
+  archived?: boolean;
 }
 
 /** Fields that may change on an existing app. Fields can be added or edited, never removed or retyped. */
@@ -68,7 +81,9 @@ export class AppsRepo {
         .createTable(tableName(def.slug))
         .addColumn("id", "text", (c) => c.primaryKey())
         .addColumn("created_at", "text", (c) => c.notNull())
-        .addColumn("updated_at", "text", (c) => c.notNull());
+        .addColumn("updated_at", "text", (c) => c.notNull())
+        .addColumn("archived_at", "text")
+        .addColumn("customer_id", "text");
       for (const f of def.fields) table = table.addColumn(f.slug, columnType(f.type));
       await table.execute();
     });
@@ -94,15 +109,69 @@ export class AppsRepo {
     return def;
   }
 
-  async listRecords(slug: string, opts: { limit?: number } = {}): Promise<AppRecord[]> {
+  /** Removes an app and all its records. Website forms that saved into it stop accepting submissions. */
+  async delete(slug: string): Promise<void> {
+    await this.require(slug);
+    await this.db.transaction().execute(async (trx) => {
+      await (trx as unknown as Kysely<any>).schema.dropTable(tableName(slug)).ifExists().execute();
+      await trx.deleteFrom("custom_apps").where("slug", "=", slug).execute();
+    });
+  }
+
+  /** Newest first. Archived records are left out unless `archived` is true (only archived) or "all". */
+  async listRecords(slug: string, opts: { limit?: number; archived?: boolean | "all" } = {}): Promise<AppRecord[]> {
     const def = await this.require(slug);
-    const rows = await this.dyn
-      .selectFrom(tableName(slug))
-      .selectAll()
+    let q = this.dyn.selectFrom(tableName(slug)).selectAll();
+    if (opts.archived === true) q = q.where("archived_at", "is not", null);
+    else if (opts.archived !== "all") q = q.where("archived_at", "is", null);
+    const rows = await q
       .orderBy("id", "desc") // ULIDs sort by creation time
       .limit(opts.limit ?? 500)
       .execute();
     return rows.map((r) => toRecord(def.fields, r));
+  }
+
+  /** Archives (or with `archive: false`, restores) the matching records. Returns how many changed. */
+  async archiveRecords(slug: string, filter: RecordFilter, archive = true): Promise<number> {
+    const ids = await this.matchingIds(slug, { ...filter, archived: !archive });
+    if (ids.length === 0) return 0;
+    const now = new Date().toISOString();
+    let changed = 0;
+    for (let i = 0; i < ids.length; i += 200) {
+      const result = await this.dyn
+        .updateTable(tableName(slug))
+        .set({ archived_at: archive ? now : null, updated_at: now })
+        .where("id", "in", ids.slice(i, i + 200))
+        .executeTakeFirst();
+      changed += Number(result.numUpdatedRows);
+    }
+    return changed;
+  }
+
+  /** Ids of records matching the filter (unarchived only, unless `filter.archived`). */
+  async matchingIds(slug: string, filter: RecordFilter): Promise<string[]> {
+    const def = await this.require(slug);
+    let q = this.dyn.selectFrom(tableName(slug)).select("id");
+    q = filter.archived ? q.where("archived_at", "is not", null) : q.where("archived_at", "is", null);
+    if (filter.ids) {
+      if (filter.ids.length === 0) return [];
+      q = q.where("id", "in", filter.ids);
+    }
+    if (filter.olderThanDays !== undefined) {
+      q = q.where("created_at", "<", new Date(Date.now() - filter.olderThanDays * 86_400_000).toISOString());
+    }
+    for (const [slugName, value] of Object.entries(filter.where ?? {})) {
+      const field = def.fields.find((f) => f.slug === slugName);
+      if (!field) throw new Error(`${def.label} has no field "${slugName}"`);
+      q = q.where(slugName, "=", field.type === "boolean" ? (value ? 1 : 0) : value);
+    }
+    return (await q.execute()).map((r: { id: unknown }) => String(r.id));
+  }
+
+  /** Records which commerce customer a record was added to. */
+  async linkCustomer(slug: string, id: string, customerId: string): Promise<void> {
+    await this.require(slug);
+    await this.dyn.updateTable(tableName(slug)).set({ customer_id: customerId }).where("id", "=", id).execute();
   }
 
   async getRecord(slug: string, id: string): Promise<AppRecord | null> {
@@ -183,5 +252,12 @@ function toRecord(fields: FieldDef[], row: Record<string, unknown>): AppRecord {
     const v = row[f.slug] as RecordValue | undefined;
     values[f.slug] = f.type === "boolean" && v != null ? Number(v) === 1 : (v ?? null);
   }
-  return { id: String(row.id), createdAt: String(row.created_at), updatedAt: String(row.updated_at), values };
+  return {
+    id: String(row.id),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    archivedAt: row.archived_at == null ? null : String(row.archived_at),
+    customerId: row.customer_id == null ? null : String(row.customer_id),
+    values,
+  };
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Order } from "@storerig/data";
+import type { Order } from "@opensell/data";
 import { api, money } from "../../lib/client.ts";
 import { Icon } from "../icons.tsx";
 import { StripeSetup } from "./Setup.tsx";
