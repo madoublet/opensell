@@ -1,0 +1,187 @@
+import type { Kysely } from "kysely";
+import { ulid } from "../db/ids.ts";
+import type { Db } from "../db/index.ts";
+import {
+  AppDefinitionError,
+  AppDefSchema,
+  recordSchema,
+  validateAppDef,
+  type AppDef,
+  type FieldDef,
+  type FieldType,
+} from "./schema.ts";
+
+export type RecordValue = string | number | boolean | null;
+
+export interface AppRecord {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  values: Record<string, RecordValue>;
+}
+
+/** Fields that may change on an existing app. Fields can be added or edited, never removed or retyped. */
+export type AppPatch = Partial<Pick<AppDef, "label" | "labelSingular" | "icon" | "view" | "tiles" | "fields">>;
+
+// Slugs are validated against /^[a-z][a-z0-9_]*$/ (and a reserved list) before reaching SQL.
+// As in EmDash, each field's slug is its column name.
+const tableName = (slug: string) => `app_${slug}`;
+
+function columnType(type: FieldType) {
+  if (type === "number") return "real" as const;
+  if (type === "integer" || type === "boolean") return "integer" as const;
+  return "text" as const;
+}
+
+export class AppsRepo {
+  /** App tables are created at runtime, so they're queried without static types. */
+  private dyn: Kysely<any>;
+  private db: Db;
+
+  constructor(db: Db) {
+    this.db = db;
+    this.dyn = db as unknown as Kysely<any>;
+  }
+
+  async list(): Promise<AppDef[]> {
+    const rows = await this.db.selectFrom("custom_apps").select("definition").orderBy("created_at").execute();
+    return rows.map((r) => JSON.parse(r.definition) as AppDef);
+  }
+
+  async get(slug: string): Promise<AppDef | null> {
+    const row = await this.db.selectFrom("custom_apps").select("definition").where("slug", "=", slug).executeTakeFirst();
+    return row ? (JSON.parse(row.definition) as AppDef) : null;
+  }
+
+  async create(input: unknown): Promise<AppDef> {
+    const def = AppDefSchema.parse(input);
+    validateAppDef(def);
+    if (await this.get(def.slug)) throw new AppDefinitionError([`an app called "${def.slug}" already exists`]);
+
+    await this.db.transaction().execute(async (trx) => {
+      const now = new Date().toISOString();
+      await trx
+        .insertInto("custom_apps")
+        .values({ slug: def.slug, definition: JSON.stringify(def), created_at: now, updated_at: now })
+        .execute();
+      let table = (trx as unknown as Kysely<any>).schema
+        .createTable(tableName(def.slug))
+        .addColumn("id", "text", (c) => c.primaryKey())
+        .addColumn("created_at", "text", (c) => c.notNull())
+        .addColumn("updated_at", "text", (c) => c.notNull());
+      for (const f of def.fields) table = table.addColumn(f.slug, columnType(f.type));
+      await table.execute();
+    });
+    return def;
+  }
+
+  async update(slug: string, patch: AppPatch): Promise<AppDef> {
+    const current = await this.require(slug);
+    const merged = mergeFields(current.fields, patch.fields ?? []);
+    const def = AppDefSchema.parse({ ...current, ...patch, slug, fields: merged.fields });
+    validateAppDef(def);
+
+    await this.db.transaction().execute(async (trx) => {
+      for (const f of merged.added) {
+        await (trx as unknown as Kysely<any>).schema.alterTable(tableName(slug)).addColumn(f.slug, columnType(f.type)).execute();
+      }
+      await trx
+        .updateTable("custom_apps")
+        .set({ definition: JSON.stringify(def), updated_at: new Date().toISOString() })
+        .where("slug", "=", slug)
+        .execute();
+    });
+    return def;
+  }
+
+  async listRecords(slug: string, opts: { limit?: number } = {}): Promise<AppRecord[]> {
+    const def = await this.require(slug);
+    const rows = await this.dyn
+      .selectFrom(tableName(slug))
+      .selectAll()
+      .orderBy("id", "desc") // ULIDs sort by creation time
+      .limit(opts.limit ?? 500)
+      .execute();
+    return rows.map((r) => toRecord(def.fields, r));
+  }
+
+  async getRecord(slug: string, id: string): Promise<AppRecord | null> {
+    const def = await this.require(slug);
+    const row = await this.dyn.selectFrom(tableName(slug)).selectAll().where("id", "=", id).executeTakeFirst();
+    return row ? toRecord(def.fields, row) : null;
+  }
+
+  async createRecord(slug: string, values: unknown): Promise<AppRecord> {
+    const def = await this.require(slug);
+    const parsed = recordSchema(def.fields, "create").parse(values);
+    const now = new Date().toISOString();
+    const id = ulid();
+    await this.dyn
+      .insertInto(tableName(slug))
+      .values({ ...toColumns(def.fields, parsed), id, created_at: now, updated_at: now })
+      .execute();
+    return (await this.getRecord(slug, id))!;
+  }
+
+  async updateRecord(slug: string, id: string, values: unknown): Promise<AppRecord> {
+    const def = await this.require(slug);
+    const parsed = recordSchema(def.fields, "update").parse(values);
+    const missingRequired = def.fields.filter((f) => f.required && parsed[f.slug] === null).map((f) => f.label);
+    if (missingRequired.length) throw new Error(`${missingRequired.join(", ")} can't be empty`);
+    const result = await this.dyn
+      .updateTable(tableName(slug))
+      .set({ ...toColumns(def.fields, parsed), updated_at: new Date().toISOString() })
+      .where("id", "=", id)
+      .executeTakeFirst();
+    if (Number(result.numUpdatedRows) === 0) throw new Error(`No ${def.labelSingular} with id ${id}`);
+    return (await this.getRecord(slug, id))!;
+  }
+
+  async deleteRecord(slug: string, id: string): Promise<void> {
+    const def = await this.require(slug);
+    const result = await this.dyn.deleteFrom(tableName(slug)).where("id", "=", id).executeTakeFirst();
+    if (Number(result.numDeletedRows) === 0) throw new Error(`No ${def.labelSingular} with id ${id}`);
+  }
+
+  private async require(slug: string): Promise<AppDef> {
+    const def = await this.get(slug);
+    if (!def) throw new Error(`No app called "${slug}"`);
+    return def;
+  }
+}
+
+function mergeFields(current: FieldDef[], incoming: FieldDef[]) {
+  const fields = [...current];
+  const added: FieldDef[] = [];
+  for (const f of incoming) {
+    const i = fields.findIndex((c) => c.slug === f.slug);
+    if (i === -1) {
+      fields.push(f);
+      added.push(f);
+    } else if (fields[i]!.type !== f.type) {
+      throw new AppDefinitionError([`field "${f.slug}" is a ${fields[i]!.type} field and can't change type`]);
+    } else {
+      fields[i] = f;
+    }
+  }
+  return { fields, added };
+}
+
+function toColumns(fields: FieldDef[], values: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const f of fields) {
+    if (!(f.slug in values)) continue;
+    const v = values[f.slug];
+    out[f.slug] = f.type === "boolean" && v != null ? (v ? 1 : 0) : (v ?? null);
+  }
+  return out;
+}
+
+function toRecord(fields: FieldDef[], row: Record<string, unknown>): AppRecord {
+  const values: Record<string, RecordValue> = {};
+  for (const f of fields) {
+    const v = row[f.slug] as RecordValue | undefined;
+    values[f.slug] = f.type === "boolean" && v != null ? Number(v) === 1 : (v ?? null);
+  }
+  return { id: String(row.id), createdAt: String(row.created_at), updatedAt: String(row.updated_at), values };
+}

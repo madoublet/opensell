@@ -1,0 +1,10 @@
+{
+  "id": "bold",
+  "name": "Bold",
+  "description": "Streetwear energy. Tall condensed uppercase headlines, black and off-white with an electric volt accent, hard square edges. Made for drops.",
+  "fonts": {
+    "body": { "name": "Space Grotesk", "weights": [400, 500, 600, 700] },
+    "display": { "name": "Anton", "weights": [400] }
+  },
+  "preview": { "bg": "#f2f2ee", "surface": "#e6e6e0", "text": "#0b0b0b", "muted": "#5c5c57", "brand": "#0b0b0b", "onBrand": "#d4ff3a", "accent": "#d4ff3a", "radius": 0, "buttonRadius": 0, "uppercase": true }
+}

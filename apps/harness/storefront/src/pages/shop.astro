@@ -1,0 +1,35 @@
+---
+// Added by StoreRig: every product for sale, straight from Stripe.
+import Base from "../layouts/Base.astro";
+import ProductCard from "../components/storerig/ProductCard.astro";
+import { listCatalog } from "../lib/storerig/stripe";
+
+export const prerender = false;
+let products: Awaited<ReturnType<typeof listCatalog>> = [];
+try {
+  products = await listCatalog();
+} catch {}
+---
+
+<Base title="Shop" pageTitle="Shop" description="Shop all products">
+  <section class="section sr-shop">
+    <div class="container">
+      <header class="sr-shop__head">
+        <h1 class="sr-shop__title">Shop</h1>
+        <p class="sr-shop__count">{products.length} {products.length === 1 ? "product" : "products"}</p>
+      </header>
+      {products.length ? (
+        <div class="sr-grid" style="--sr-cols: 4">{products.map((p) => <ProductCard product={p} />)}</div>
+      ) : (
+        <p class="sr-shop__count">Nothing for sale yet. Check back soon.</p>
+      )}
+    </div>
+  </section>
+</Base>
+
+<style is:global>
+  .sr-shop { padding-top: clamp(32px, 6vw, 72px); }
+  .sr-shop__head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: clamp(24px, 4vw, 48px); }
+  .sr-shop__title { margin: 0; font-family: var(--font-display); font-weight: var(--font-weight-display); font-size: clamp(40px, 6vw, 72px); letter-spacing: var(--tracking-tight); line-height: 1; }
+  .sr-shop__count { margin: 0; color: var(--color-text-secondary); }
+</style>

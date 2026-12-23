@@ -1,0 +1,21 @@
+---
+import { App } from "../components/App.tsx";
+import { getContext } from "../lib/server.ts";
+import "../styles/global.css";
+
+const { env } = await getContext();
+const storeName = env.STORE_NAME || "My Store";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{storeName} · StoreRig</title>
+  </head>
+  <body>
+    <App client:only="react" storeName={storeName} />
+  </body>
+</html>

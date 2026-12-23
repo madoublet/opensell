@@ -1,0 +1,115 @@
+import type { APIRoute } from "astro";
+import type { TurnEvent } from "@storerig/agent";
+import { agentTools, errorMessage, getContext, json } from "../../../lib/server.ts";
+import { builderPrompt, systemPrompt, type PromptContext } from "../../../lib/system-prompt.ts";
+
+/** The agent team (models), plus spend for this chat and today, overall and per agent. */
+export const GET: APIRoute = async ({ url }) => {
+  const c = await getContext();
+  const sessionId = url.searchParams.get("sessionId");
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+  let agent: { provider: string; model: string } | null = null;
+  let error: string | null = null;
+  try {
+    const p = c.provider();
+    agent = { provider: p.name, model: p.model };
+  } catch (err) {
+    error = errorMessage(err);
+  }
+  const { builder, designer } = c.specialists;
+  return json({
+    agent,
+    team: [
+      ...(designer ? [{ role: "designer", label: "Designer", provider: designer.name, model: designer.model }] : []),
+      ...(builder ? [{ role: "builder", label: "Builder", provider: builder.name, model: builder.model }] : []),
+    ],
+    error,
+    session: sessionId ? await c.usage.totals({ sessionId }) : null,
+    sessionByAgent: sessionId ? await c.usage.totalsByAgent({ sessionId }) : {},
+    today: await c.usage.totals({ since: startOfDay }),
+  });
+};
+
+export type AgentRole = "assistant" | "designer" | "builder";
+
+export type AgentStreamEvent =
+  | TurnEvent
+  | { type: "done"; sessionId: string; text: string; agent: AgentRole }
+  | { type: "error"; error: string };
+
+/**
+ * Runs one agent turn. Responds with newline-delimited JSON so the agent pane can
+ * show tool actions and token spend while the turn is still running.
+ */
+export const POST: APIRoute = async ({ request }) => {
+  const body = (await request.json()) as { sessionId?: string; message?: string; agent?: AgentRole };
+  const message = body.message?.trim();
+  if (!message) return json({ error: "message is required" }, 400);
+
+  const c = await getContext();
+  // Which agent the merchant picked. The Builder answers directly; the Designer is the
+  // assistant steered to image work (it still decides where each image goes).
+  const role: AgentRole = body.agent === "builder" || body.agent === "designer" ? body.agent : "assistant";
+  if (role === "builder" && !c.specialists.builder) return json({ error: "The Builder isn't set up (BUILDER_MODEL)" }, 400);
+  if (role === "designer" && !c.specialists.designer) return json({ error: "The Designer isn't set up (IMAGE_MODEL)" }, 400);
+  const sessionId = body.sessionId ?? crypto.randomUUID();
+  const encoder = new TextEncoder();
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (e: AgentStreamEvent) => controller.enqueue(encoder.encode(JSON.stringify(e) + "\n"));
+      const pending: Promise<void>[] = [];
+      try {
+        const provider = role === "builder" ? c.specialists.builder! : c.provider();
+        const existing = await c.sessions.get(sessionId);
+        // A transcript is only meaningful to the provider that wrote it.
+        const transcript = existing?.provider === provider.name ? existing.transcript : [];
+
+        const promptContext: PromptContext = {
+          stripeConfigured: c.commerce !== null,
+          siteUrl: c.content.siteUrl,
+          now: new Date(),
+          timeZone: c.timeZone,
+          hasCart: c.site !== null,
+          team: { designer: c.specialists.designer?.model ?? null, builder: c.specialists.builder?.model ?? null },
+        };
+        const steer: Record<AgentRole, string> = {
+          assistant: "",
+          designer:
+            "\n\nThe merchant has picked the Designer for this message: treat it as a request for images. Use generate_image (confirm first only for more than 3), then put each image where it belongs.",
+          builder:
+            "\n\nThe merchant has picked you, the Builder (a stronger model), to work with directly. Take on the request fully yourself.",
+        };
+        const tools = agentTools(c, builderPrompt(promptContext)).filter((t) => role !== "builder" || t.name !== "ask_builder");
+        const result = await provider.runTurn({
+          system: systemPrompt(promptContext) + steer[role],
+          transcript,
+          message,
+          tools,
+          onEvent: (e) => {
+            if (e.type === "usage") {
+              const by = e.usage.agent ?? (role === "builder" ? "builder" : "assistant");
+              const via = by === "designer" ? c.specialists.designer?.name : by === "builder" ? c.specialists.builder?.name : provider.name;
+              pending.push(c.usage.record({ sessionId, provider: via ?? provider.name, ...e.usage, agent: by }));
+              send({ type: "usage", usage: { ...e.usage, agent: by } }); // tagged, so live per-agent totals are right
+            } else if (e.type === "action") {
+              send({ type: "action", action: { ...e.action, input: undefined, result: undefined } });
+            } else {
+              send(e);
+            }
+          },
+        });
+        await c.sessions.save({ id: sessionId, provider: provider.name, transcript: result.transcript });
+        send({ type: "done", sessionId, text: result.text, agent: role });
+      } catch (err) {
+        send({ type: "error", error: errorMessage(err) });
+      } finally {
+        await Promise.allSettled(pending);
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
+};

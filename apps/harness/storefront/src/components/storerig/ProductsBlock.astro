@@ -1,0 +1,59 @@
+---
+// Added by StoreRig: the "storerig_products" page block, a product grid from Stripe.
+// `products` is optional: comma-separated Stripe product ids to show, in order; empty shows
+// the newest products.
+import { listCatalog } from "../../lib/storerig/stripe";
+import ProductCard from "./ProductCard.astro";
+
+interface Props {
+  value: { headline?: string; subheadline?: string; products?: string; limit?: number; columns?: string; link_label?: string; link_url?: string; anchor_id?: string };
+}
+const { value } = Astro.props;
+let products: Awaited<ReturnType<typeof listCatalog>> = [];
+let problem: string | null = null;
+try {
+  const all = await listCatalog();
+  const ids = (value.products ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  products = ids.length ? ids.flatMap((id) => all.filter((p) => p.id === id)) : all.slice(0, value.limit || 8);
+} catch (err) {
+  problem = err instanceof Error ? err.message : String(err);
+}
+const columns = Number(value.columns) || 4;
+---
+
+<section class="section sr-products" id={value.anchor_id || undefined}>
+  <div class="container">
+    {
+      (value.headline || value.link_label) && (
+        <div class="sr-products__head">
+          <div>
+            {value.headline && <h2 class="sr-products__title">{value.headline}</h2>}
+            {value.subheadline && <p class="sr-products__sub">{value.subheadline}</p>}
+          </div>
+          {value.link_label && (
+            <a class="text-link sr-products__link" href={value.link_url || "/shop"}>
+              {value.link_label} <span aria-hidden="true">→</span>
+            </a>
+          )}
+        </div>
+      )
+    }
+    {
+      products.length > 0 ? (
+        <div class="sr-grid" style={`--sr-cols: ${columns}`}>
+          {products.map((p) => <ProductCard product={p} />)}
+        </div>
+      ) : (
+        import.meta.env.DEV && <p class="sr-products__empty">{problem ?? "No products to show yet. Add products with prices in StoreRig."}</p>
+      )
+    }
+  </div>
+</section>
+
+<style is:global>
+  .sr-products__head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: clamp(20px, 3vw, 36px); }
+  .sr-products__title { margin: 0; font-family: var(--font-display); font-weight: var(--font-weight-display); font-size: clamp(26px, 3vw, 38px); letter-spacing: var(--tracking-snug); line-height: 1.1; }
+  .sr-products__sub { margin: 8px 0 0; color: var(--color-text-secondary); }
+  .sr-products__link { white-space: nowrap; font-weight: 500; }
+  .sr-products__empty { color: var(--color-muted); }
+</style>

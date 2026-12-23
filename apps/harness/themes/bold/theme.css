@@ -1,0 +1,68 @@
+/*
+  StoreRig "Bold" theme: streetwear energy layered on the EmDash marketing template's
+  tokens. Condensed uppercase headlines (Anton, loaded as --font-display), Space Grotesk
+  text, off-white and black with an electric volt accent, hard square edges.
+*/
+:root {
+  /* Typefaces (loaded from Google Fonts by StoreRig alongside this stylesheet) */
+  --font-body: "Space Grotesk", system-ui, sans-serif;
+  --font-display: "Anton", sans-serif;
+  --font-heading: var(--font-body);
+
+  --color-bg: light-dark(#f2f2ee, #0b0b0b);
+  --color-surface: light-dark(#ffffff, #151515);
+  --color-sunken: light-dark(#e6e6e0, #1c1c1c);
+  --color-text: light-dark(#0b0b0b, #f2f2ee);
+  --color-text-secondary: light-dark(#3d3d39, #c4c4bd);
+  --color-muted: light-dark(#5c5c57, #8d8d86);
+  --color-border: light-dark(rgb(11 11 11 / 0.14), rgb(242 242 238 / 0.14));
+  --color-border-strong: light-dark(#0b0b0b, #f2f2ee);
+  --color-brand: light-dark(#0b0b0b, #d4ff3a);
+  --color-on-brand: light-dark(#d4ff3a, #0b0b0b);
+  --color-accent: #d4ff3a;
+  --color-night: #0b0b0b;
+  --color-on-night: #f2f2ee;
+  --color-on-night-muted: rgb(242 242 238 / 0.62);
+  --glass-bg: light-dark(rgb(242 242 238 / 0.9), rgb(11 11 11 / 0.88));
+  --chip-bg: light-dark(#d4ff3a, #d4ff3a);
+  --chip-text: #0b0b0b;
+  --glow-daylight: none;
+  --glow-dusk: none;
+
+  --font-weight-display: 400;
+  --font-weight-heading: 600;
+  --font-size-display: clamp(64px, 11vw, 168px);
+  --font-size-h2: clamp(40px, 5.4vw, 80px);
+  --leading-tight: 0.88;
+  --leading-snug: 0.92;
+  --tracking-tight: -0.01em;
+  --tracking-snug: 0;
+
+  --radius-sm: 0;
+  --radius: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-media: 0;
+  --radius-sheet: 0;
+  --radius-full: 0;
+  --section-space: clamp(56px, 7vw, 104px);
+  --shadow-card: 0 0 0 2px var(--color-border-strong);
+  --shadow-card-hover: 6px 6px 0 0 var(--color-border-strong), 0 0 0 2px var(--color-border-strong);
+  --shadow-glass: 0 0 0 2px var(--color-border-strong);
+}
+
+.display, .section-headline, .sr-products__title, .sr-shop__title, .sr-pdp__name, .sr-cart__head h2 {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  font-style: normal;
+}
+.section-headline__muted { color: var(--color-muted); }
+.eyebrow, .nav__links a, .btn { text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+.btn { border-radius: 0; }
+.btn-primary { box-shadow: 4px 4px 0 0 var(--color-accent); }
+.btn-primary:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 0 var(--color-accent); }
+.site-header .nav { border: 2px solid var(--color-border-strong); }
+.sr-card__media { border: 2px solid var(--color-border-strong); }
+.sr-card__name { text-transform: uppercase; font-weight: 600; letter-spacing: 0.02em; }
+.sr-card__add { border-radius: 0; border-width: 2px; border-color: var(--color-border-strong); }
+.sr-cart-count { border-radius: 0; background: var(--color-accent); color: #0b0b0b; }
