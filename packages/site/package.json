@@ -1,0 +1,21 @@
+{
+  "name": "@opensell/site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./backend": "./src/backend.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@tailwindcss/node": "4.3.5",
+    "@tailwindcss/oxide": "4.3.5",
+    "lucide": "1.95.0",
+    "tailwindcss": "4.3.5",
+    "zod": "^4.6.7"
+  }
+}

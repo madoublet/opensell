@@ -1,7 +1,14 @@
+/**
+ * Sent with every request Open Sell's UI makes. Its API refuses writes without it: a page on
+ * another site can't add a custom header to a cross-site request without CORS permission,
+ * which Open Sell never grants (see src/middleware.ts).
+ */
+export const REQUEST_HEADER = { "x-opensell-request": "1" } as const;
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
-    headers: { "content-type": "application/json", ...init?.headers },
+    headers: { "content-type": "application/json", ...REQUEST_HEADER, ...init?.headers },
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);

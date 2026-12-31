@@ -1,33 +1,21 @@
-import { ulid, type Db, type EmDashContent, type SiteConfig } from "@opensell/data";
-import { applyMenus, type MenuDef } from "./store-theme.ts";
+import { ulid, type Db } from "@opensell/data";
+import type { SiteSnapshot, SiteStore } from "@opensell/site";
 
 /**
- * Checkpoints: the site's state before each change (an agent turn, a settings save, an
- * undo), so any change can be undone and the history browsed.
- *
- * Pages are versioned by EmDash itself (a revision per save), so a snapshot just records
- * each page's latest revision; restoring re-saves that revision's content (itself a new
- * revision, so nothing is ever lost). Settings and menus are captured through the API, and
- * Open Sell's own site settings (theme choice, brand colours, custom CSS, cart) by value.
- * Stripe products and app records are outside this and are reported, not reverted.
+ * Checkpoints: the website's state before each change (an agent turn, a settings save, an
+ * undo), so any change can be undone and the history browsed. The website is a handful of
+ * small JSON files (SiteStore), so a snapshot is simply all of them. Stripe products and app
+ * records are outside this and are reported, not reverted.
  */
 
-/** Open Sell site settings that shape the site's look and cart (see the kit's lib/opensell/config.ts). */
-const KEYS = ["theme", "brand", "brand.css", "custom.css", "cart"] as const;
-
-export interface Snapshot {
-  pages: { id: string; slug: string; title: string; revisionId: string | null }[];
-  settings: { title: string | null; tagline: string | null; logo: { mediaId: string; alt: string } | null };
-  menus: MenuDef[];
-  config: Record<string, string | null>;
-}
+export type Snapshot = SiteSnapshot;
 
 export interface Change {
-  kind: "page" | "page-added" | "page-removed" | "settings" | "menus" | "theme" | "brand" | "styles" | "cart";
+  kind: "page" | "page-added" | "page-removed" | "settings" | "menus" | "theme" | "brand" | "cart";
   label: string;
 }
 
-/** A change made outside the site (Stripe, apps) that undo can't take back. */
+/** A change made outside the site (the payment provider, apps) that undo can't take back. */
 export interface ExternalChange {
   tool: string;
   label: string;
@@ -42,50 +30,39 @@ export interface CheckpointView {
   external: ExternalChange[];
   undoes: string | null;
   undoneBy: string | null;
+  legacy: boolean; // made on the previous (EmDash) website: shown, but can't be undone
 }
 
 const EXTERNAL_TOOLS: Record<string, string> = {
-  create_product: "Created a product in Stripe",
-  update_product: "Changed a product in Stripe",
-  create_checkout_link: "Made a Stripe checkout link",
+  create_product: "Created a product",
+  update_product: "Changed a product",
+  create_checkout_link: "Made a checkout link",
   create_app: "Created an app",
   update_app: "Changed an app",
+  delete_app: "Removed an app and its records",
   add_record: "Added an app record",
   update_record: "Changed an app record",
   delete_record: "Deleted an app record",
   archive_records: "Archived or restored app records",
-  set_stock: "Changed stock in Stripe",
-  add_records_to_customers: "Added people to your customers in Stripe",
+  set_stock: "Changed stock",
+  create_discount: "Created a discount code",
+  set_discount_active: "Turned a discount code on or off",
+  add_records_to_customers: "Added people to your customers",
   save_site_form: "Saved a website form",
   delete_site_form: "Deleted a website form",
 };
 
 export class History {
   private db: Db;
-  private content: EmDashContent;
-  private config: SiteConfig;
-  private siteDir: string;
+  private store: SiteStore;
 
-  constructor(opts: { db: Db; content: EmDashContent; config: SiteConfig; siteDir: string }) {
+  constructor(opts: { db: Db; store: SiteStore }) {
     this.db = opts.db;
-    this.content = opts.content;
-    this.config = opts.config;
-    this.siteDir = opts.siteDir;
+    this.store = opts.store;
   }
 
-  async capture(): Promise<Snapshot> {
-    const [pages, settings, menus, config] = await Promise.all([
-      this.content.listPages(),
-      this.content.getSettings(),
-      this.content.getMenus(),
-      this.config.get([...KEYS]),
-    ]);
-    return {
-      pages: await Promise.all(pages.map(async (p) => ({ id: p.id, slug: p.slug, title: p.title, revisionId: await this.content.latestRevisionId(p.id) }))),
-      settings: { title: settings.title, tagline: settings.tagline, logo: settings.logo ? { mediaId: settings.logo.mediaId, alt: settings.logo.alt } : null },
-      menus: menus.map((m) => ({ name: m.name, label: m.label, items: m.items })),
-      config,
-    };
+  capture(): Promise<Snapshot> {
+    return this.store.snapshot();
   }
 
   /** Records the state before a change. Returns the checkpoint id, or null if the site can't be read. */
@@ -141,55 +118,45 @@ export class History {
   async undo(id: string): Promise<CheckpointView | null> {
     const row = await this.db.selectFrom("checkpoints").selectAll().where("id", "=", id).executeTakeFirst();
     if (!row) throw new Error("That change isn't in the history any more");
+    const target = JSON.parse(row.snapshot) as Snapshot;
+    if (!("site" in target)) throw new Error("That change was made on the previous website and can't be undone");
     const undoId = await this.begin({ label: row.source === "undo" ? `Redo: ${row.label.replace(/^Undo: /, "")}` : `Undo: ${row.label}`, source: "undo", undoes: id });
-    await this.restore(JSON.parse(row.snapshot));
+    await this.store.restore(target);
     await this.db.updateTable("checkpoints").set({ undone_by: undoId }).where("id", "=", id).execute();
     return this.finish(undoId);
   }
-
-  private async restore(target: Snapshot) {
-    const now = await this.capture();
-    const wanted = new Map(target.pages.map((p) => [p.id, p]));
-    // Pages added since: move them to the trash (restorable in the admin).
-    for (const p of now.pages) if (!wanted.has(p.id)) await this.content.deletePage(p.id);
-    // Pages changed or removed since: bring back the revision from then.
-    for (const p of target.pages) {
-      const current = now.pages.find((c) => c.id === p.id);
-      if (!current) await this.content.restorePageFromTrash(p.id).catch(() => {});
-      if (current?.revisionId === p.revisionId || !p.revisionId) continue;
-      const revision = await this.content.getRevision(p.revisionId);
-      await this.content.savePage(p.id, { title: revision.title, blocks: revision.blocks });
-    }
-    if (JSON.stringify(now.settings) !== JSON.stringify(target.settings)) {
-      await this.content.updateSettings({ title: target.settings.title, tagline: target.settings.tagline, logo: target.settings.logo });
-    }
-    if (JSON.stringify(now.menus) !== JSON.stringify(target.menus)) await applyMenus(this.content, this.siteDir, target.menus);
-    const changed = Object.fromEntries(Object.entries(target.config ?? {}).filter(([k, v]) => now.config[k] !== v));
-    await this.config.set(changed);
-  }
 }
 
-/** What differs between two snapshots, in merchant terms. */
+/** What differs between two snapshots, in merchant terms. Snapshots from the previous website count as no change. */
 export function diff(before: Snapshot, after: Snapshot): Change[] {
+  if (!("site" in before) || !("site" in after)) return [];
   const changes: Change[] = [];
-  const beforePages = new Map(before.pages.map((p) => [p.id, p]));
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const beforePages = new Map(before.pages.map((p) => [p.slug, p]));
   for (const p of after.pages) {
-    const b = beforePages.get(p.id);
+    const b = beforePages.get(p.slug);
     if (!b) changes.push({ kind: "page-added", label: `Added the ${p.title} page` });
-    else if (b.revisionId !== p.revisionId) changes.push({ kind: "page", label: `${p.title} page` });
+    else if (!same(b, p)) changes.push({ kind: "page", label: `${p.title} page` });
   }
-  for (const b of before.pages) if (!after.pages.some((p) => p.id === b.id)) changes.push({ kind: "page-removed", label: `Removed the ${b.title} page` });
-  if (JSON.stringify(before.settings) !== JSON.stringify(after.settings)) changes.push({ kind: "settings", label: "Store name, tagline or logo" });
-  if (JSON.stringify(before.menus) !== JSON.stringify(after.menus)) changes.push({ kind: "menus", label: "Menus" });
-  const changed = (key: (typeof KEYS)[number]) => (before.config?.[key] ?? null) !== (after.config?.[key] ?? null);
-  if (changed("theme")) changes.push({ kind: "theme", label: "Theme" });
-  if (changed("brand") || changed("brand.css")) changes.push({ kind: "brand", label: "Brand colours" });
-  if (changed("custom.css")) changes.push({ kind: "styles", label: "Custom styles" });
-  if (changed("cart")) changes.push({ kind: "cart", label: "Cart settings" });
+  for (const b of before.pages) if (!after.pages.some((p) => p.slug === b.slug)) changes.push({ kind: "page-removed", label: `Removed the ${b.title} page` });
+  const s0 = before.site;
+  const s1 = after.site;
+  if (!same([s0.title, s0.tagline, s0.logo, s0.announcement], [s1.title, s1.tagline, s1.logo, s1.announcement])) changes.push({ kind: "settings", label: "Store name, tagline, logo or announcement" });
+  if (!same(s0.favicon, s1.favicon)) changes.push({ kind: "settings", label: "Browser icon" });
+  if (!same([s0.email, s0.social, s0.aiCrawlers], [s1.email, s1.social, s1.aiCrawlers])) changes.push({ kind: "settings", label: "Contact, social links or AI access" });
+  if (!same(s0.thankYou, s1.thankYou)) changes.push({ kind: "settings", label: "Thank-you page" });
+  // Anything else in the site settings (so new settings never slip past undo unnoticed).
+  const known = ["title", "tagline", "logo", "announcement", "favicon", "email", "social", "aiCrawlers", "thankYou", "navigation", "theme", "brand", "cart"];
+  const rest = (x: typeof s0) => Object.fromEntries(Object.entries(x).filter(([k]) => !known.includes(k)));
+  if (!same(rest(s0), rest(s1))) changes.push({ kind: "settings", label: "Site settings" });
+  if (!same(s0.navigation, s1.navigation)) changes.push({ kind: "menus", label: "Navigation" });
+  if (s0.theme !== s1.theme) changes.push({ kind: "theme", label: "Theme" });
+  if (!same(s0.brand, s1.brand)) changes.push({ kind: "brand", label: "Brand colours" });
+  if (!same(s0.cart, s1.cart)) changes.push({ kind: "cart", label: "Cart settings" });
   return changes;
 }
 
-function toView(row: { id: string; created_at: string; label: string; source: string; changes: string | null; external: string | null; undoes: string | null; undone_by: string | null }): CheckpointView {
+function toView(row: { id: string; created_at: string; label: string; source: string; snapshot: string; changes: string | null; external: string | null; undoes: string | null; undone_by: string | null }): CheckpointView {
   return {
     id: row.id,
     createdAt: row.created_at,
@@ -199,5 +166,6 @@ function toView(row: { id: string; created_at: string; label: string; source: st
     external: row.external ? JSON.parse(row.external) : [],
     undoes: row.undoes,
     undoneBy: row.undone_by,
+    legacy: !row.snapshot.startsWith('{"site"'),
   };
 }

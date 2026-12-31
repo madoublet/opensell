@@ -58,7 +58,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     const messages: ChatMessage[] = [...dropOldImages(input.transcript as ChatMessage[]), { role: "user", content }];
     const toolsByName = new Map(input.tools.map((t) => [t.name, t]));
     const tools = input.tools.map((t) => {
-      const { $schema: _, ...parameters } = z.toJSONSchema(t.input, { io: "input" });
+      const { $schema: _, ...parameters } = t.jsonSchema ?? z.toJSONSchema(t.input, { io: "input" });
       return { type: "function", function: { name: t.name, description: t.description, parameters } };
     });
     const actions: ToolAction[] = [];
@@ -97,7 +97,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
   private async complete(messages: ChatMessage[], tools: unknown[]) {
     if (!this.opts.apiKey) {
-      throw new Error(`The AI provider isn't set up yet. Add an API key for ${this.name} to the .env file and restart Open Sell.`);
+      throw new Error(`The AI provider isn't set up yet. Add a key for ${this.name} in Settings → Keys.`);
     }
     const res = await fetch(`${this.opts.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",

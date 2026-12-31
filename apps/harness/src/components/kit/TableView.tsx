@@ -1,53 +1,58 @@
 import type { AppDef, AppRecord } from "@opensell/data";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { formatValue, isNumeric } from "./format.ts";
 import type { Selection } from "./selection.ts";
 
 export function TableView(props: { app: AppDef; records: AppRecord[]; onOpen: (r: AppRecord) => void; selection?: Selection }) {
-  const sel = props.selection;
-  const allSelected = sel && props.records.length > 0 && props.records.every((r) => sel.has(r.id));
   const { app } = props;
+  const sel = props.selection;
+  const allSelected = Boolean(sel && props.records.length > 0 && props.records.every((r) => sel.has(r.id)));
   const keys = app.view.type === "table" && app.view.columns?.length ? app.view.columns : app.fields.map((f) => f.slug);
   const fields = keys.map((k) => app.fields.find((f) => f.slug === k)).filter((f) => f !== undefined);
 
   return (
-    <div className="card table-wrap">
-      <table className="table">
-        <thead>
-          <tr>
+    <div className="overflow-x-auto rounded-xl border bg-card">
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
             {sel && (
-              <th className="select-col">
-                <input
-                  type="checkbox"
-                  aria-label="Select all"
-                  checked={Boolean(allSelected)}
-                  onChange={() => sel.set(allSelected ? [] : props.records.map((r) => r.id))}
-                />
-              </th>
+              <TableHead className="w-10 pl-4">
+                <Checkbox aria-label="Select all" checked={allSelected} onCheckedChange={() => sel.set(allSelected ? [] : props.records.map((r) => r.id))} />
+              </TableHead>
             )}
-            {fields.map((f) => (
-              <th key={f.slug} className={isNumeric(f) ? "num" : undefined}>
+            {fields.map((f, i) => (
+              <TableHead key={f.slug} className={cn(isNumeric(f) && "text-right", !sel && i === 0 && "pl-4")}>
                 {f.label}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {props.records.map((r) => (
-            <tr key={r.id} className={sel?.has(r.id) ? "is-selected" : undefined} onClick={() => props.onOpen(r)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && props.onOpen(r)}>
+            <TableRow
+              key={r.id}
+              data-state={sel?.has(r.id) ? "selected" : undefined}
+              className="cursor-pointer"
+              onClick={() => props.onOpen(r)}
+              tabIndex={0}
+              onKeyDown={(e) => e.key === "Enter" && props.onOpen(r)}
+            >
               {sel && (
-                <td className="select-col" onClick={(e) => e.stopPropagation()}>
-                  <input type="checkbox" aria-label="Select" checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} />
-                </td>
+                <TableCell className="pl-4" onClick={(e) => e.stopPropagation()}>
+                  <Checkbox aria-label="Select" checked={sel.has(r.id)} onCheckedChange={() => sel.toggle(r.id)} />
+                </TableCell>
               )}
-              {fields.map((f) => (
-                <td key={f.slug} className={isNumeric(f) ? "num" : undefined}>
+              {fields.map((f, i) => (
+                <TableCell key={f.slug} className={cn("py-3", isNumeric(f) && "text-right tabular-nums", i === 0 && "font-medium", !sel && i === 0 && "pl-4")}>
                   {formatValue(f, r.values[f.slug])}
-                </td>
+                </TableCell>
               ))}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }

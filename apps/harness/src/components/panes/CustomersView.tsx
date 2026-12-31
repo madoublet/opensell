@@ -1,10 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { useCommerce } from "../CommerceContext.tsx";
+import { TableCard } from "@/components/layout/TableCard";
 import type { AppRecord, Customer, Order, Subscription } from "@opensell/data";
 import { api, money } from "../../lib/client.ts";
-import { Icon } from "../icons.tsx";
+import { ExternalLinkIcon } from "lucide-react";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StripeSetup } from "./Setup.tsx";
 
-/** One person: Stripe customer records sharing an email, combined (see lib/customers.ts). */
+/** One person: the provider's customer records sharing an email, combined (see lib/customers.ts). */
 interface Row {
   key: string;
   email: string | null;
@@ -48,8 +57,9 @@ interface Detail {
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
-/** The store's customers, live from Stripe: buyers from checkout plus everyone added from apps and website forms. */
+/** The store's customers, live from the payment provider: buyers from checkout plus everyone added from apps and website forms. */
 export function CustomersView({ version }: { version: number }) {
+  const commerce = useCommerce();
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<Row[] | null>(null);
   const [configured, setConfigured] = useState(true);
@@ -93,78 +103,95 @@ export function CustomersView({ version }: { version: number }) {
   }
 
   if (!configured) return <StripeSetup />;
-  const optedIn = rows?.filter((r) => r.marketingOptIn).length ?? 0;
+  // A customer opens on its own page, in place of the list (like products).
+  if (open) return <CustomerPage id={open} onBack={() => setOpen(null)} />;
 
   return (
     <>
-      <header className="view-header">
-        <div>
-          <h1>Customers</h1>
-          <p className="muted">
-            Everyone who's bought from you or signed up through your website{rows ? ` · ${optedIn} of these agreed to marketing email` : ""}
-          </p>
-        </div>
-      </header>
-      <div className="search-field">
-        <Icon name="search" size={16} />
-        <input type="search" placeholder="Search by name or email (3+ letters)" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search customers" />
-      </div>
-      {error && <p className="notice">{error}</p>}
-      {rows && rows.length === 0 && (
-        <div className="card empty">
-          <h3>{query ? "No matches" : "No customers yet"}</h3>
-          <p>{query ? "Try part of a name or the full email address." : "Customers appear here when someone checks out or signs up through a form on your website."}</p>
-        </div>
+      <PageHeader
+        title="Customers"
+      />
+      {error && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       )}
-      {rows && rows.length > 0 && (
-        <div className="card table-wrap">
-          <table className="table customers-table">
-            <thead>
-              <tr>
-                <th>Customer</th>
-                <th>Came from</th>
-                <th>Marketing</th>
-                <th className="num">Orders</th>
-                <th className="num">Spent</th>
-                <th>Joined</th>
-              </tr>
-            </thead>
-            <tbody>
+      {rows && (
+        <TableCard
+          search={{ value: query, onChange: setQuery, placeholder: "Search by name or email (3+ letters)", label: "Search customers" }}
+          empty={
+            rows.length === 0
+              ? query
+                ? { title: "No matches", text: "Try part of a name or the full email address." }
+                : { title: "No customers yet", text: "Customers appear here when someone checks out or signs up through a form on your website." }
+              : null
+          }
+        >
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="pl-4">Customer</TableHead>
+                <TableHead className="w-28">Came from</TableHead>
+                <TableHead className="w-24">Marketing</TableHead>
+                <TableHead className="w-16 text-right">Orders</TableHead>
+                <TableHead className="w-24 text-right">Spent</TableHead>
+                <TableHead className="w-28 pr-4 text-right">Joined</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((c) => (
-                <tr key={c.key} onClick={() => setOpen(c.ids[0]!)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setOpen(c.ids[0]!)}>
-                  <td>
-                    <strong>{c.name || c.email || "Unnamed"}</strong>
-                    {c.name && c.email && <span className="row-sub">{c.email}</span>}
-                    {c.ids.length > 1 && <span className="row-sub">{c.ids.length} Stripe records combined</span>}
-                  </td>
-                  <td>{c.source ?? (c.totals.orders ? "Checkout" : "—")}</td>
-                  <td>{c.marketingOptIn ? <span className="pill pill--good">Subscribed</span> : <span className="row-sub">No</span>}</td>
-                  <td className="num">{c.totals.orders || "—"}</td>
-                  <td className="num">{c.totals.orders ? money(c.totals.spent, c.totals.currency) : "—"}</td>
-                  <td>{day(c.joined)}</td>
-                </tr>
+                <TableRow key={c.key} className="cursor-pointer" tabIndex={0} onClick={() => setOpen(c.ids[0]!)} onKeyDown={(e) => e.key === "Enter" && setOpen(c.ids[0]!)}>
+                  <TableCell className="py-3 pl-4">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Avatar className="size-8">
+                        <AvatarFallback className="text-xs">{initialsOf(c.name || c.email || "?")}</AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{c.name || c.email || "Unnamed"}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {c.name && c.email ? c.email : ""}
+                          {c.ids.length > 1 ? `${c.name && c.email ? " · " : ""}${c.ids.length} ${commerce.label} records` : ""}
+                        </p>
+                      </div>
+                    </div>
+                  </TableCell>
+                  <TableCell className="truncate text-muted-foreground">{c.source ?? (c.totals.orders ? "Checkout" : "—")}</TableCell>
+                  <TableCell>{c.marketingOptIn ? <Badge>Subscribed</Badge> : <span className="text-xs text-muted-foreground">No</span>}</TableCell>
+                  <TableCell className="text-right tabular-nums">{c.totals.orders || "—"}</TableCell>
+                  <TableCell className="text-right font-medium tabular-nums">{c.totals.orders ? money(c.totals.spent, c.totals.currency) : "—"}</TableCell>
+                  <TableCell className="pr-4 text-right text-muted-foreground">{day(c.joined)}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableBody>
+          </Table>
+        </TableCard>
       )}
       {hasMore && (
-        <button className="primary load-more" onClick={more} disabled={loadingMore}>
-          {loadingMore ? "Loading…" : "Show more"}
-        </button>
+        <div className="mt-4 flex justify-center">
+          <Button variant="outline" onClick={more} disabled={loadingMore}>
+            {loadingMore ? "Loading…" : "Show more"}
+          </Button>
+        </div>
       )}
-      {open && <CustomerSheet id={open} onClose={() => setOpen(null)} />}
     </>
   );
 }
 
-function CustomerSheet({ id, onClose }: { id: string; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+const initialsOf = (s: string) =>
+  s
+    .split(/[\s@.]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
+
+function CustomerPage({ id, onBack }: { id: string; onBack: () => void }) {
+  const commerce = useCommerce();
   const [data, setData] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    dialog.current?.showModal();
+    document.querySelector(".view")?.scrollTo({ top: 0 });
     api<Detail>(`/api/customers/${id}`)
       .then(setData)
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
@@ -172,129 +199,147 @@ function CustomerSheet({ id, onClose }: { id: string; onClose: () => void }) {
 
   const c = data?.customer;
   return (
-    <dialog ref={dialog} className="sheet" onClose={onClose}>
-      <header className="sheet-head">
-        <h2>{c ? c.name || c.email || "Customer" : "Customer"}</h2>
-        <button type="button" className="icon-button" aria-label="Close" onClick={() => dialog.current?.close()}>
-          <Icon name="close" />
-        </button>
-      </header>
-      <div className="sheet-body customer-sheet">
-        {error && <p className="notice">{error}</p>}
-        {!data && !error && <p className="muted">Loading…</p>}
-        {c && data && (
-          <>
-            <dl className="facts">
-              {c.email && (
-                <>
-                  <dt>Email</dt>
-                  <dd>{c.email}</dd>
-                </>
-              )}
-              {c.phone && (
-                <>
-                  <dt>Phone</dt>
-                  <dd>{c.phone}</dd>
-                </>
-              )}
-              <dt>Came from</dt>
-              <dd>{c.source ?? (data.orders.length ? "Checkout" : "—")}</dd>
-              <dt>Marketing email</dt>
-              <dd>{c.marketingOptIn ? `Agreed${c.marketingOptInAt ? ` on ${day(c.marketingOptInAt)}` : ""}` : "Not agreed"}</dd>
-              <dt>Customer since</dt>
-              <dd>{day(c.createdAt)}</dd>
+    <div className="pb-8 [&>*:not(header)]:max-w-3xl">
+      <PageHeader
+        back={{ label: "Customers", onClick: onBack }}
+        title={c ? c.name || c.email || "Customer" : "Customer"}
+        actions={
+          c && (
+            <Button variant="outline" asChild>
+              <a href={c.dashboardUrl} target="_blank" rel="noreferrer">
+                <ExternalLinkIcon /> Open in {commerce.label}
+              </a>
+            </Button>
+          )
+        }
+      />
+      {error && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {!data && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {c && data && (
+        <div className="space-y-4">
+          <DetailCard title="Details">
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-2.5 text-sm">
+              <Fact label="Email">{c.email ?? "—"}</Fact>
+              {c.phone && <Fact label="Phone">{c.phone}</Fact>}
+              <Fact label="Came from">{c.source ?? (data.orders.length ? "Checkout" : "—")}</Fact>
+              <Fact label="Marketing email">
+                {c.marketingOptIn ? <Badge>Agreed{c.marketingOptInAt ? ` ${day(c.marketingOptInAt)}` : ""}</Badge> : "Not agreed"}
+              </Fact>
+              <Fact label="Customer since">{day(c.createdAt)}</Fact>
               {Object.entries(c.details).map(([k, v]) => (
-                <span key={k} className="facts__pair">
-                  <dt>{k.replace(/_/g, " ").replace(/^\w/, (m) => m.toUpperCase())}</dt>
-                  <dd>{v}</dd>
-                </span>
+                <Fact key={k} label={k.replace(/_/g, " ").replace(/^\w/, (m) => m.toUpperCase())}>
+                  {v}
+                </Fact>
               ))}
             </dl>
+          </DetailCard>
 
-            <h3>Orders</h3>
+          <DetailCard title="Orders" count={data.orders.length}>
             {data.orders.length === 0 ? (
-              <p className="muted">No orders yet.</p>
+              <p className="text-sm text-muted-foreground">No orders yet.</p>
             ) : (
-              <ul className="mini-list">
-                {data.orders.map((o) => (
-                  <li key={o.id}>
-                    <a href={o.dashboardUrl} target="_blank" rel="noreferrer">
-                      {o.lineItems.map((li) => `${li.quantity} × ${li.description}`).join(", ") || "Order"}
-                    </a>
-                    <span className="row-sub">
-                      {day(o.createdAt)} · {money(o.amountTotal, o.currency)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <div className="-mx-6 border-t">
+                <Table>
+                  <TableBody>
+                    {data.orders.map((o) => (
+                      <TableRow key={o.id}>
+                        <TableCell className="pl-6">
+                          <p className="truncate font-medium">{o.lineItems.map((li) => `${li.quantity} × ${li.description}`).join(", ") || "Order"}</p>
+                        </TableCell>
+                        <TableCell className="w-32 text-muted-foreground">{day(o.createdAt)}</TableCell>
+                        <TableCell className="w-28 text-right font-medium tabular-nums">{money(o.amountTotal, o.currency)}</TableCell>
+                        <TableCell className="w-14 pr-6 text-right">
+                          <Button variant="outline" size="icon-sm" asChild>
+                            <a href={o.dashboardUrl} target="_blank" rel="noreferrer" aria-label={`Open in ${commerce.label}`} title={`Open in ${commerce.label}`}>
+                              <ExternalLinkIcon />
+                            </a>
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
             )}
+          </DetailCard>
 
-            {data.subscriptions.length > 0 && (
-              <>
-                <h3>Subscriptions</h3>
-                <ul className="mini-list">
-                  {data.subscriptions.map((s) => (
-                    <li key={s.id}>
-                      <a href={s.dashboardUrl} target="_blank" rel="noreferrer">
-                        {s.description}
-                      </a>
-                      <span className="row-sub">
-                        {s.status} · {money(s.amount, s.currency)}
-                        {s.interval ? ` / ${s.interval}` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
+          {data.subscriptions.length > 0 && (
+            <DetailCard title="Subscriptions" count={data.subscriptions.length}>
+              {data.subscriptions.map((s) => (
+                <a key={s.id} href={s.dashboardUrl} target="_blank" rel="noreferrer" className="-mx-2 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted">
+                  <span className="font-medium">{s.description}</span>
+                  <span className="flex items-center gap-2 text-muted-foreground">
+                    <Badge variant="secondary">{s.status}</Badge>
+                    {money(s.amount, s.currency)}
+                    {s.interval ? ` / ${s.interval}` : ""}
+                  </span>
+                </a>
+              ))}
+            </DetailCard>
+          )}
 
-            {data.records.length > 0 && (
-              <>
-                <h3>In your apps</h3>
-                <ul className="mini-list">
-                  {data.records.map(({ app, record }) => (
-                    <li key={record.id}>
-                      <a href={`#app:${app.slug}`} onClick={() => dialog.current?.close()}>
-                        {app.labelSingular.replace(/^\w/, (m) => m.toUpperCase())}
-                      </a>
-                      <span className="row-sub">
-                        {day(record.createdAt)}
-                        {record.archivedAt ? " · archived" : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
+          {data.records.length > 0 && (
+            <DetailCard title="In your apps" count={data.records.length}>
+              {data.records.map(({ app, record }) => (
+                <a key={record.id} href={`#app:${app.slug}`} className="-mx-2 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted">
+                  <span className="font-medium">{app.labelSingular.replace(/^\w/, (m) => m.toUpperCase())}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {day(record.createdAt)}
+                    {record.archivedAt ? " · archived" : ""}
+                  </span>
+                </a>
+              ))}
+            </DetailCard>
+          )}
 
-            {data.stripeRecords.length > 1 ? (
-              <>
-                <h3>Stripe records</h3>
-                <p className="muted">
-                  Stripe made a separate customer for each checkout. Open Sell shows them together here; Stripe can't merge them.
-                </p>
-                <ul className="mini-list">
-                  {data.stripeRecords.map((r) => (
-                    <li key={r.id}>
-                      <a href={r.dashboardUrl} target="_blank" rel="noreferrer">
-                        {r.id} <Icon name="external" size={12} />
-                      </a>
-                      <span className="row-sub">
-                        {day(r.createdAt)}
-                        {r.source ? ` · ${r.source}` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : (
-              <a className="link-button small" href={c.dashboardUrl} target="_blank" rel="noreferrer">
-                Open in Stripe <Icon name="external" size={14} />
-              </a>
-            )}
-          </>
-        )}
-      </div>
-    </dialog>
+          {data.stripeRecords.length > 1 && (
+            <DetailCard
+              title={`${commerce.label} records`}
+              count={data.stripeRecords.length}
+              description={`${commerce.label} has more than one customer record for this email. Open Sell shows them together here.`}
+            >
+              {data.stripeRecords.map((r) => (
+                <a key={r.id} href={r.dashboardUrl} target="_blank" rel="noreferrer" className="-mx-2 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 font-mono text-xs hover:bg-muted">
+                  {r.id}
+                  <span className="font-sans text-muted-foreground">{day(r.createdAt)}</span>
+                </a>
+              ))}
+            </DetailCard>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DetailCard(props: { title: string; count?: number; description?: string; children: React.ReactNode }) {
+  return (
+    <Card className="gap-4">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          {props.title}
+          {props.count !== undefined && (
+            <Badge variant="secondary" className="tabular-nums">
+              {props.count}
+            </Badge>
+          )}
+        </CardTitle>
+        {props.description && <CardDescription>{props.description}</CardDescription>}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-0.5">{props.children}</CardContent>
+    </Card>
+  );
+}
+
+function Fact(props: { label: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{props.label}</dt>
+      <dd className="m-0">{props.children}</dd>
+    </>
   );
 }

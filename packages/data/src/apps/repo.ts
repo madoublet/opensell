@@ -34,7 +34,16 @@ export interface RecordFilter {
 }
 
 /** Fields that may change on an existing app. Fields can be added or edited, never removed or retyped. */
-export type AppPatch = Partial<Pick<AppDef, "label" | "labelSingular" | "icon" | "view" | "tiles" | "fields">>;
+export type AppPatch = Partial<Pick<AppDef, "label" | "labelSingular" | "icon" | "view" | "tiles" | "fields" | "publish">>;
+
+/** An app's published records, as the website sees them: only the published fields. */
+export interface PublicCollection {
+  slug: string;
+  label: string;
+  labelSingular: string;
+  fields: Pick<FieldDef, "slug" | "label" | "type" | "widget" | "options">[];
+  records: { id: string; createdAt: string; values: Record<string, RecordValue> }[];
+}
 
 // Slugs are validated against /^[a-z][a-z0-9_]*$/ (and a reserved list) before reaching SQL.
 // As in EmDash, each field's slug is its column name.
@@ -90,8 +99,10 @@ export class AppsRepo {
     return def;
   }
 
-  async update(slug: string, patch: AppPatch): Promise<AppDef> {
+  /** `system` lets Open Sell change apps it manages (built-in reviews); nobody else can. */
+  async update(slug: string, patch: AppPatch, opts: { system?: boolean } = {}): Promise<AppDef> {
     const current = await this.require(slug);
+    if (current.managed && !opts.system) throw new Error(`${current.label} is built into Open Sell; change it in Settings instead`);
     const merged = mergeFields(current.fields, patch.fields ?? []);
     const def = AppDefSchema.parse({ ...current, ...patch, slug, fields: merged.fields });
     validateAppDef(def);
@@ -111,7 +122,8 @@ export class AppsRepo {
 
   /** Removes an app and all its records. Website forms that saved into it stop accepting submissions. */
   async delete(slug: string): Promise<void> {
-    await this.require(slug);
+    const current = await this.require(slug);
+    if (current.managed) throw new Error(`${current.label} is built into Open Sell; turn it off in Settings instead`);
     await this.db.transaction().execute(async (trx) => {
       await (trx as unknown as Kysely<any>).schema.dropTable(tableName(slug)).ifExists().execute();
       await trx.deleteFrom("custom_apps").where("slug", "=", slug).execute();
@@ -129,6 +141,30 @@ export class AppsRepo {
       .limit(opts.limit ?? 500)
       .execute();
     return rows.map((r) => toRecord(def.fields, r));
+  }
+
+  /** Every app's published records (apps without `publish` are left out). */
+  async publicCollections(): Promise<Record<string, PublicCollection>> {
+    const out: Record<string, PublicCollection> = {};
+    for (const def of await this.list()) {
+      const p = def.publish;
+      if (!p) continue;
+      let q = this.dyn.selectFrom(tableName(def.slug)).selectAll().where("archived_at", "is", null);
+      for (const w of p.where) q = q.where(w.field, "=", typeof w.equals === "boolean" ? (w.equals ? 1 : 0) : w.equals);
+      const rows = await q.orderBy("id", p.sort === "oldest" ? "asc" : "desc").limit(p.limit).execute();
+      const fields = p.fields.map((slug) => def.fields.find((f) => f.slug === slug)!).filter(Boolean);
+      out[def.slug] = {
+        slug: def.slug,
+        label: def.label,
+        labelSingular: def.labelSingular,
+        fields: fields.map(({ slug, label, type, widget, options }) => ({ slug, label, type, widget, options })),
+        records: rows.map((r) => {
+          const rec = toRecord(fields, r);
+          return { id: rec.id, createdAt: rec.createdAt, values: rec.values };
+        }),
+      };
+    }
+    return out;
   }
 
   /** Archives (or with `archive: false`, restores) the matching records. Returns how many changed. */

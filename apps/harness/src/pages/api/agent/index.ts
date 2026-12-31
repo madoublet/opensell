@@ -1,7 +1,9 @@
 import type { APIRoute } from "astro";
+import { focusFor, type AgentFocus } from "../../../lib/agent-focus.ts";
 import type { TurnEvent } from "@opensell/agent";
 import { agentTools, errorMessage, getContext, json } from "../../../lib/server.ts";
 import { builderPrompt, systemPrompt, type PromptContext } from "../../../lib/system-prompt.ts";
+import { commerceInfo } from "../../../lib/commerce.ts";
 import type { CheckpointView } from "../../../lib/history.ts";
 import type { ImageAttachment } from "@opensell/agent";
 
@@ -39,7 +41,9 @@ export type AgentStreamEvent =
   | TurnEvent
   | { type: "done"; sessionId: string; text: string; agent: AgentRole }
   | { type: "checkpoint"; checkpoint: CheckpointView }
-  | { type: "error"; error: string };
+  | { type: "error"; error: string }
+  /** The screen (and item) the assistant is about to change, so the app can open it and make it glow. */
+  | { type: "focus"; focus: AgentFocus };
 
 /**
  * Runs one agent turn. Responds with newline-delimited JSON so the agent pane can
@@ -81,10 +85,10 @@ export const POST: APIRoute = async ({ request }) => {
 
         const promptContext: PromptContext = {
           stripeConfigured: c.commerce !== null,
-          siteUrl: c.content.siteUrl,
+          commerce: { label: commerceInfo(c.env).label, ...commerceInfo(c.env).capabilities },
+          siteUrl: c.storefront.liveUrl ?? "",
           now: new Date(),
           timeZone: c.timeZone,
-          hasCart: c.site !== null,
           team: { designer: c.specialists.designer?.model ?? null, builder: c.specialists.builder?.model ?? null },
         };
         const steer: Record<AgentRole, string> = {
@@ -94,7 +98,7 @@ export const POST: APIRoute = async ({ request }) => {
           builder:
             "\n\nThe merchant has picked you, the Builder (a stronger model), to work with directly. Take on the request fully yourself.",
         };
-        const tools = agentTools(c, builderPrompt(promptContext), images).filter((t) => role !== "builder" || t.name !== "ask_builder");
+        const tools = (await agentTools(c, builderPrompt(promptContext), images)).filter((t) => role !== "builder" || t.name !== "ask_builder");
         const toolsUsed: string[] = [];
         const checkpointId = await c.history?.begin({ label: message, source: "agent", sessionId });
         const result = await provider.runTurn({
@@ -112,6 +116,9 @@ export const POST: APIRoute = async ({ request }) => {
             } else if (e.type === "action") {
               if (e.action.ok) toolsUsed.push(e.action.tool);
               send({ type: "action", action: { ...e.action, input: undefined, result: undefined } });
+            } else if (e.type === "tool") {
+              const focus = focusFor(e.tool, e.input); // never forwards the raw input
+              if (focus) send({ type: "focus", focus });
             } else {
               send(e);
             }
@@ -120,6 +127,7 @@ export const POST: APIRoute = async ({ request }) => {
         await c.sessions.save({ id: sessionId, provider: provider.name, transcript: result.transcript });
         const checkpoint = await c.history?.finish(checkpointId ?? null, toolsUsed).catch(() => null);
         if (checkpoint) send({ type: "checkpoint", checkpoint }); // lets the chat offer Undo
+        if (checkpoint) c.storefront.autoPublish(); // site or products changed: keep the live site current
         send({ type: "done", sessionId, text: result.text, agent: role });
       } catch (err) {
         send({ type: "error", error: errorMessage(err) });

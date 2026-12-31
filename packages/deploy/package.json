@@ -1,0 +1,24 @@
+{
+  "name": "@opensell/deploy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@aws-sdk/client-cloudfront": "3.1186.0",
+    "@aws-sdk/client-dynamodb": "3.1186.0",
+    "@aws-sdk/client-iam": "3.1186.0",
+    "@aws-sdk/client-lambda": "3.1186.0",
+    "@aws-sdk/client-s3": "3.1186.0",
+    "@aws-sdk/client-sts": "3.1186.0",
+    "@opensell/site": "workspace:*",
+    "esbuild": "0.28.2",
+    "wrangler": "4.177.0"
+  }
+}

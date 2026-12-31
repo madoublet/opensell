@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { AppDef, AppRecord } from "@opensell/data";
-import { Icon } from "../icons.tsx";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
 import { formatValue, localDate, localDateOf } from "./format.ts";
 
 const HOUR_PX = 64;
@@ -34,60 +36,62 @@ export function CalendarView(props: { app: AppDef; records: AppRecord[]; onOpen:
   const shift = (days: number) => setDay((d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days));
 
   return (
-    <div className="card calendar">
-      <div className="calendar-bar">
-        <div className="calendar-nav">
-          <button aria-label="Previous day" onClick={() => shift(-1)}>
-            <Icon name="left" />
-          </button>
-          <button aria-label="Next day" onClick={() => shift(1)}>
-            <Icon name="right" />
-          </button>
-          <strong>{day.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</strong>
+    <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
+        <div className="flex items-center gap-3">
+          <ButtonGroup>
+            <Button variant="outline" size="icon-sm" aria-label="Previous day" onClick={() => shift(-1)}>
+              <ChevronLeftIcon />
+            </Button>
+            <Button variant="outline" size="icon-sm" aria-label="Next day" onClick={() => shift(1)}>
+              <ChevronRightIcon />
+            </Button>
+          </ButtonGroup>
+          <strong className="text-sm font-semibold">{day.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</strong>
         </div>
         {dayKey !== localDate(new Date()) && (
-          <button className="link-button" onClick={() => setDay(new Date())}>
+          <Button variant="outline" size="sm" onClick={() => setDay(new Date())}>
             Today
-          </button>
+          </Button>
         )}
       </div>
-      <div className="calendar-grid" style={{ gridTemplateColumns: `48px repeat(${columns.length}, minmax(140px, 1fr))` }}>
-        <div />
+      <div className="grid overflow-x-auto" style={{ gridTemplateColumns: `52px repeat(${columns.length}, minmax(140px, 1fr))` }}>
+        <div className="border-b" />
         {columns.map((c) => (
-          <div key={c ?? "all"} className="calendar-col-head">
+          <div key={c ?? "all"} className="border-b border-l px-3 py-2 text-xs font-medium text-muted-foreground">
             {c === null ? "" : c || "Unassigned"}
           </div>
         ))}
-        <div className="calendar-hours" style={{ height: hours.length * HOUR_PX }}>
+        <div className="relative" style={{ height: hours.length * HOUR_PX }}>
           {hours.map((h) => (
-            <span key={h} style={{ top: (h - first) * HOUR_PX }}>
+            <span key={h} className="absolute right-2 -translate-y-1/2 text-[11px] text-muted-foreground tabular-nums" style={{ top: (h - first) * HOUR_PX }}>
               {((h + 11) % 12) + 1}
               {h < 12 ? "am" : "pm"}
             </span>
           ))}
         </div>
         {columns.map((c) => (
-          <div key={c ?? "all"} className="calendar-col" style={{ height: hours.length * HOUR_PX }}>
+          <div key={c ?? "all"} className="relative border-l" style={{ height: hours.length * HOUR_PX }}>
             {hours.map((h) => (
-              <div key={h} className="calendar-line" style={{ top: (h - first) * HOUR_PX }} />
+              <div key={h} className="absolute inset-x-0 border-t border-dashed border-border/70" style={{ top: (h - first) * HOUR_PX }} />
             ))}
             {todays
               .filter((r) => c === null || (r.values[group!.slug] ?? "") === c)
               .map((r) => (
                 <button
                   key={r.id}
-                  className="event"
+                  className="absolute inset-x-1.5 flex flex-col overflow-hidden rounded-md bg-primary px-2 py-1 text-left text-primary-foreground shadow-sm transition-opacity hover:opacity-90"
                   style={{ top: (timeOf(r) - first) * HOUR_PX + 2, height: Math.max((minutesOf(r) / 60) * HOUR_PX - 4, 28) }}
                   onClick={() => props.onOpen(r)}
                 >
-                  <strong>{String(r.values[view.titleField] ?? "Untitled")}</strong>
-                  {subtitle && <span>{formatValue(subtitle, r.values[subtitle.slug])}</span>}
+                  <strong className="truncate text-xs font-semibold">{String(r.values[view.titleField] ?? "Untitled")}</strong>
+                  {subtitle && <span className="truncate text-[11px] opacity-75">{formatValue(subtitle, r.values[subtitle.slug])}</span>}
                 </button>
               ))}
           </div>
         ))}
       </div>
-      {todays.length === 0 && <p className="calendar-empty muted">Nothing booked this day.</p>}
+      {todays.length === 0 && <p className="border-t px-4 py-3 text-sm text-muted-foreground">Nothing booked this day.</p>}
     </div>
   );
 }

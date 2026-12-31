@@ -1,9 +1,22 @@
 import type { FieldDef, RecordValue } from "@opensell/data";
-import { money } from "../../lib/client.ts";
+import { api, money } from "../../lib/client.ts";
+
+/** Product names by Stripe id, for product fields (filled by loadProductNames). */
+export const productNames = new Map<string, string>();
+let loading: Promise<void> | null = null;
+
+/** Loads the store's product names once; resolves when they're known (or Stripe isn't set up). */
+export function loadProductNames(): Promise<void> {
+  loading ??= api<{ products: { id: string; name: string }[] }>("/api/products")
+    .then((r) => r.products.forEach((p) => productNames.set(p.id, p.name)))
+    .catch(() => void (loading = null));
+  return loading;
+}
 
 export function formatValue(field: FieldDef | undefined, value: RecordValue | undefined, currency = "usd"): string {
   if (value == null || value === "" || !field) return "";
   if (field.widget === "money") return money(Number(value), currency);
+  if (field.widget === "product") return productNames.get(String(value)) ?? String(value);
   switch (field.type) {
     case "boolean":
       return value ? "Yes" : "No";

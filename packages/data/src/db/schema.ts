@@ -63,6 +63,48 @@ export interface CheckpointTable {
   undone_by: string | null;
 }
 
+export interface McpAppInstallTable {
+  app_id: string;
+  install_id: string;
+  manifest_url: string;
+  manifest: string;
+  manifest_hash: string;
+  tools: string;
+  scopes: string;
+  site_id: string;
+  keys: string;
+  publisher_key: string | null;
+  status: string;
+  status_reason: string | null;
+  pending: string | null;
+  installed_at: string;
+  updated_at: string;
+  checked_at: string | null;
+  unreachable_since: string | null;
+}
+
+export interface McpAppCallTable {
+  id: string;
+  app_id: string;
+  tool: string;
+  origin: string;
+  created_at: string;
+  args_hash: string;
+  result_bytes: number;
+  outcome: string;
+  detail: string | null;
+  ms: number;
+}
+
+export interface McpAppIslandTable {
+  key: string;
+  app_id: string;
+  content: string | null;
+  rendered_at: string | null;
+  attempted_at: string;
+  error: string | null;
+}
+
 export interface Database {
   inbox_items: InboxItemTable;
   agent_sessions: AgentSessionTable;
@@ -70,4 +112,7 @@ export interface Database {
   ai_usage: AiUsageTable;
   site_forms: SiteFormTable;
   checkpoints: CheckpointTable;
+  mcp_app_installs: McpAppInstallTable;
+  mcp_app_calls: McpAppCallTable;
+  mcp_app_islands: McpAppIslandTable;
 }

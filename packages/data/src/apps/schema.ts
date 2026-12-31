@@ -14,7 +14,7 @@ export const FIELD_TYPES = ["string", "text", "number", "integer", "boolean", "d
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 /** Widgets refine how a field is entered and shown, as in EmDash. Each is valid for one type. */
-export const WIDGETS = { email: "string", phone: "string", url: "string", money: "integer", date: "datetime" } as const;
+export const WIDGETS = { email: "string", phone: "string", url: "string", product: "string", money: "integer", date: "datetime" } as const;
 export type Widget = keyof typeof WIDGETS;
 
 export const APP_ICONS = ["calendar", "people", "list", "box", "tag", "star"] as const;
@@ -39,7 +39,7 @@ export const FieldDefSchema = z.object({
   widget: z
     .enum(Object.keys(WIDGETS) as [Widget, ...Widget[]])
     .optional()
-    .describe("email/phone/url for string; money (minor units, 2500 = $25.00) for integer; date (no time) for datetime"),
+    .describe("email/phone/url for string; product for string (a Stripe product id, e.g. what a review is about); money (minor units, 2500 = $25.00) for integer; date (no time) for datetime"),
   options: z.array(z.string().min(1).max(60)).min(1).max(50).optional().describe("Required for select fields"),
   required: z.boolean().optional(),
 });
@@ -79,6 +79,26 @@ export const TileSchema = z.object({
 });
 export type TileDef = z.infer<typeof TileSchema>;
 
+/** Widgets whose values identify a person: never published to the website. */
+export const PRIVATE_WIDGETS: Widget[] = ["email", "phone"];
+
+/**
+ * Which records the website may show, and which of their fields. Off unless set: an app's data
+ * is private by default. Published records are built into the site's pages (records sections) and
+ * republished whenever they change.
+ */
+export const PublishSchema = z.object({
+  fields: z.array(Slug).min(1).max(20).describe("Field slugs the website may show. Never email or phone fields"),
+  where: z
+    .array(z.object({ field: Slug, equals: z.union([z.string(), z.number(), z.boolean()]) }))
+    .max(5)
+    .default([])
+    .describe("Only records matching every condition are published, e.g. [{ field: 'approval', equals: 'Approved' }]"),
+  sort: z.enum(["newest", "oldest"]).default("newest"),
+  limit: z.number().int().min(1).max(500).default(200),
+});
+export type PublishDef = z.infer<typeof PublishSchema>;
+
 export const AppDefSchema = z.object({
   slug: Slug.describe("Stable identifier, e.g. bookings"),
   label: z.string().min(1).max(40).describe("Menu label, e.g. Bookings"),
@@ -87,6 +107,8 @@ export const AppDefSchema = z.object({
   fields: z.array(FieldDefSchema).min(1).max(40),
   view: ViewSchema,
   tiles: z.array(TileSchema).max(4).default([]),
+  managed: z.enum(["reviews"]).optional().describe("Set by Open Sell for built-in features; never set it"),
+  publish: PublishSchema.nullable().optional().describe("Lets the website show some records (e.g. approved reviews). Omit to keep the app private"),
 });
 export type AppDef = z.infer<typeof AppDefSchema>;
 
@@ -145,6 +167,14 @@ export function validateAppDef(def: AppDef): void {
     if (t.today && v.type !== "calendar") problems.push(`tile "${t.label}" uses today, which needs a calendar view`);
   }
 
+  if (def.publish) {
+    for (const slug of def.publish.fields) {
+      const f = ref(slug, "published field");
+      if (f?.widget && PRIVATE_WIDGETS.includes(f.widget)) problems.push(`"${slug}" is an ${f.widget} field, which is never shown on the website`);
+    }
+    for (const w of def.publish.where) ref(w.field, "publish filter");
+  }
+
   if (problems.length) throw new AppDefinitionError(problems);
 }
 
@@ -164,6 +194,7 @@ function fieldValue(f: FieldDef): z.ZodType {
     case "string":
       if (f.widget === "email") return z.email();
       if (f.widget === "url") return z.url();
+      if (f.widget === "product") return z.string().regex(/^prod_[A-Za-z0-9]+$/, "a Stripe product id (prod_…)");
       return z.string();
     case "text":
       return z.string();

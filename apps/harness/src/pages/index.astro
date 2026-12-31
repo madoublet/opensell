@@ -1,7 +1,7 @@
 ---
 import { App } from "../components/App.tsx";
 import { getContext } from "../lib/server.ts";
-import "../styles/global.css";
+import "../styles/app.css";
 
 const { env } = await getContext();
 const storeName = env.STORE_NAME || "My Store";
@@ -13,7 +13,20 @@ const storeName = env.STORE_NAME || "My Store";
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
+    <script is:inline>
+      // Apply Open Sell's light/dark choice before first paint (see lib/appearance.ts).
+      (function () {
+        try {
+          var a = localStorage.getItem("opensell.appearance") || "system";
+          var dark = a === "dark" || (a === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", dark);
+        } catch (e) {}
+      })();
+    </script>
     <title>{storeName} · Open Sell</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
   </head>
   <body>
     <App client:only="react" storeName={storeName} />

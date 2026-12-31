@@ -19,12 +19,24 @@ export interface QueuedSubmission {
   created_at: string;
 }
 
+/** One shopping assistant exchange, as the live site logged it. Cost is in millionths of a dollar. */
+export interface AssistantLogEntry {
+  id: string;
+  at: string;
+  question: string;
+  answer: string;
+  tools: string; // comma-separated tool names
+  cost_micro: number;
+}
+
 export class RemoteSiteConfig implements SiteConfig {
-  private siteUrl: string;
+  private siteUrl: () => string | null;
   private secret: () => string | null;
 
-  constructor(opts: { siteUrl: string; secret: () => string | null }) {
-    this.siteUrl = opts.siteUrl.replace(/\/+$/, "");
+  /** `siteUrl` is read on every call, so it can follow the site to a new address once it's published. */
+  constructor(opts: { siteUrl: string | (() => string | null); secret: () => string | null }) {
+    const url = opts.siteUrl;
+    this.siteUrl = typeof url === "function" ? () => url()?.replace(/\/+$/, "") ?? null : () => url.replace(/\/+$/, "");
     this.secret = opts.secret;
   }
 
@@ -42,6 +54,16 @@ export class RemoteSiteConfig implements SiteConfig {
     await this.call({ op: "ping" });
   }
 
+  /** The site's analytics counters and daily visitors since a day (YYYY-MM-DD). */
+  async stats(since: string): Promise<{ rows: { day: string; kind: string; key: string; count: number }[]; visitors: { day: string; count: number }[] }> {
+    return this.call({ op: "stats", since });
+  }
+
+  /** The shopping assistant's recent conversations (questions with emails and order numbers blanked out), newest first. */
+  async assistantLog(limit = 50): Promise<AssistantLogEntry[]> {
+    return (await this.call<{ entries: AssistantLogEntry[] }>({ op: "assistant", limit })).entries;
+  }
+
   async submissions(limit = 50): Promise<QueuedSubmission[]> {
     return (await this.call<{ submissions: QueuedSubmission[] }>({ op: "submissions", limit })).submissions;
   }
@@ -53,7 +75,9 @@ export class RemoteSiteConfig implements SiteConfig {
   private async call<T>(body: unknown): Promise<T> {
     const secret = this.secret();
     if (!secret) throw new Error("Open Sell doesn't have this site's secret yet");
-    const res = await fetch(`${this.siteUrl}/api/opensell/admin`, {
+    const siteUrl = this.siteUrl();
+    if (!siteUrl) throw new Error("The website isn't published yet");
+    const res = await fetch(`${siteUrl}/api/opensell/admin`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-opensell-secret": secret },
       body: JSON.stringify(body),

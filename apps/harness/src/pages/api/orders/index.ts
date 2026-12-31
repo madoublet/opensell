@@ -5,7 +5,7 @@ import { errorMessage, getContext, json } from "../../../lib/server.ts";
 const PAGE = 25;
 
 /**
- * Orders, read live from Stripe (the system of record), newest first. Open Sell only keeps
+ * Orders, read live from the payment provider (the system of record), newest first. Open Sell only keeps
  * which orders the merchant has already seen, so new ones can be highlighted.
  */
 export const GET: APIRoute = async ({ url }) => {

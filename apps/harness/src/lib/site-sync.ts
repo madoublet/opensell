@@ -15,6 +15,7 @@ export class SiteSync {
   private published: string | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
+  private onSaved: (() => void) | null;
   log: string[] = [];
 
   constructor(opts: {
@@ -22,7 +23,10 @@ export class SiteSync {
     forms: () => FormsRepo;
     /** Adds a submission's person to the customers; null when no commerce provider is configured. */
     toCustomers?: ((slug: string, record: AppRecord, marketingOptIn: boolean) => Promise<void>) | null;
+    /** After submissions are saved: apps may publish them back to the site (e.g. reviews that need no approval). */
+    onSaved?: () => void;
   }) {
+    this.onSaved = opts.onSaved ?? null;
     this.config = opts.config;
     this.forms = opts.forms;
     this.toCustomers = opts.toCustomers ?? null;
@@ -66,6 +70,7 @@ export class SiteSync {
         }
       }
       await this.config.ack(batch.map((s) => s.id));
+      if (saved) this.onSaved?.();
       if (batch.length < 50) return saved;
     }
   }

@@ -8,7 +8,7 @@ export type Db = Kysely<Database>;
 
 /**
  * Portability rule: everything here must run unchanged on SQLite, D1, libSQL and
- * Postgres (the databases EmDash supports). So: text ULID primary keys, ISO-8601
+ * Postgres. So: text ULID primary keys, ISO-8601
  * text timestamps, booleans as 0/1 integers, JSON as text, and no dialect-specific
  * SQL. Moving to another provider means passing a different Kysely dialect here.
  */
@@ -122,6 +122,56 @@ const migrations: Record<string, Migration> = {
         if (!cols.has("archived_at")) await db.schema.alterTable(`app_${slug}`).addColumn("archived_at", "text").execute();
         if (!cols.has("customer_id")) await db.schema.alterTable(`app_${slug}`).addColumn("customer_id", "text").execute();
       }
+    },
+  },
+  "0007_mcp_apps": {
+    async up(db) {
+      // Installed third-party apps (MCP servers, docs/apps.md): the approved manifest and what was pinned at consent.
+      await db.schema
+        .createTable("mcp_app_installs")
+        .addColumn("app_id", "text", (c) => c.primaryKey()) // the manifest's reverse-DNS id
+        .addColumn("install_id", "text", (c) => c.notNull()) // ULID; the assertion's issuer
+        .addColumn("manifest_url", "text", (c) => c.notNull())
+        .addColumn("manifest", "text", (c) => c.notNull()) // JSON: the approved manifest
+        .addColumn("manifest_hash", "text", (c) => c.notNull())
+        .addColumn("tools", "text", (c) => c.notNull()) // JSON: pinned tools (description, schema, hash, ui)
+        .addColumn("scopes", "text", (c) => c.notNull()) // JSON: granted scopes
+        .addColumn("site_id", "text", (c) => c.notNull()) // pairwise id for this app
+        .addColumn("keys", "text", (c) => c.notNull()) // the install's key pair, encrypted
+        .addColumn("publisher_key", "text") // pinned publisher key thumbprint; null when unsigned
+        .addColumn("status", "text", (c) => c.notNull()) // active | paused | off
+        .addColumn("status_reason", "text")
+        .addColumn("pending", "text") // JSON: a newer manifest waiting for approval
+        .addColumn("installed_at", "text", (c) => c.notNull())
+        .addColumn("updated_at", "text", (c) => c.notNull())
+        .addColumn("checked_at", "text")
+        .addColumn("unreachable_since", "text")
+        .execute();
+      // Every call to an app (arguments hashed, never stored).
+      await db.schema
+        .createTable("mcp_app_calls")
+        .addColumn("id", "text", (c) => c.primaryKey())
+        .addColumn("app_id", "text", (c) => c.notNull())
+        .addColumn("tool", "text", (c) => c.notNull())
+        .addColumn("origin", "text", (c) => c.notNull()) // assistant | screen | island | system
+        .addColumn("created_at", "text", (c) => c.notNull())
+        .addColumn("args_hash", "text", (c) => c.notNull())
+        .addColumn("result_bytes", "integer", (c) => c.notNull())
+        .addColumn("outcome", "text", (c) => c.notNull()) // ok | error | refused
+        .addColumn("detail", "text")
+        .addColumn("ms", "integer", (c) => c.notNull())
+        .execute();
+      await db.schema.createIndex("mcp_app_calls_app").on("mcp_app_calls").columns(["app_id", "created_at"]).execute();
+      // The last good render of each island, so a slow or failing app never breaks a publish.
+      await db.schema
+        .createTable("mcp_app_islands")
+        .addColumn("key", "text", (c) => c.primaryKey()) // islandKey(): app/island[/product]
+        .addColumn("app_id", "text", (c) => c.notNull())
+        .addColumn("content", "text") // JSON IslandContent, images already copied into media
+        .addColumn("rendered_at", "text") // when content was last rendered successfully
+        .addColumn("attempted_at", "text", (c) => c.notNull())
+        .addColumn("error", "text")
+        .execute();
     },
   },
 };

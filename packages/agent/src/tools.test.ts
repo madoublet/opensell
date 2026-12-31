@@ -1,31 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { AppsRepo, MemoryCommerce, migrate, openSqlite, type ContentProvider, type NewProduct, type ProductUpdate, type Block } from "@opensell/data";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AppsRepo, MemoryCommerce, migrate, openSqlite, type NewProduct, type ProductUpdate } from "@opensell/data";
+import { SiteStore, type Page } from "@opensell/site";
 import { storeTools } from "./tools.ts";
 
-function fakeContent() {
-  let blocks: Block[] = [
-    { _type: "marketing_hero", _version: 1, _key: "hero", headline: "Old", image: { src: "x" } },
-    { _type: "marketing_cta", _version: 1, _key: "cta", headline: "Buy" },
-  ];
-  const page = () => ({ id: "p1", slug: "home", title: "Home", blocks });
-  const content: ContentProvider = {
-    name: "fake",
-    siteUrl: "http://site",
-    adminUrl: "http://site/admin",
-    isReachable: async () => true,
-    getSettings: async () => ({ title: "Site", tagline: null }),
-    updateSettings: async (s) => ({ title: s.title ?? "Site", tagline: s.tagline ?? null }),
-    listPages: async () => [],
-    getPage: async () => page(),
-    savePage: async (_slug, input) => {
-      blocks = input.blocks ?? blocks;
-      return page();
-    },
-    createPage: async (p) => ({ id: "p2", ...p }),
-    listBlockTypes: async () => [{ type: "marketing_features", label: "Features", description: null, version: 2, fields: [] }],
-  };
-  return content;
+async function fakeWebsite() {
+  const store = new SiteStore(await mkdtemp(join(tmpdir(), "os-site-")));
+  await store.ensure({ title: "Test Store" });
+  return { store, pageUrl: (slug: string) => `/site/${slug === "home" ? "" : slug}` };
 }
 
 async function setup() {
@@ -41,12 +26,12 @@ async function setup() {
     return { id, name: u.name ?? "X", description: null, active: true, features: [], shippable: null, trackInventory: false, stock: null, options: [], variants: [], priceId: "price_2", unitAmount: u.unitAmount ?? null, currency: "usd", interval: null, images: [], checkoutUrl: null, dashboardUrl: "" };
   };
   commerce.createCheckoutLink = async (id: string) => `https://pay.example/${id}`;
-  const content = fakeContent();
+  const website = await fakeWebsite();
   const db = openSqlite(":memory:");
   await migrate(db);
   const apps = new AppsRepo(db);
-  const tools = new Map(storeTools({ commerce, content, apps, cart: null, forms: null, themes: null, images: null, builder: null, styles: null, brand: null }).map((t) => [t.name, t]));
-  return { tools, created, updated, apps, commerce };
+  const tools = new Map(storeTools({ commerce, website, apps, forms: null, images: null, builder: null }).map((t) => [t.name, t]));
+  return { tools, created, updated, apps, commerce, store: website.store };
 }
 
 describe("storeTools", () => {
@@ -86,8 +71,7 @@ describe("storeTools", () => {
 
   it("omits commerce tools until Stripe is configured", async () => {
     const db = openSqlite(":memory:");
-    const content = fakeContent();
-    const names = storeTools({ commerce: null, content, apps: new AppsRepo(db), cart: null, forms: null, themes: null, images: null, builder: null, styles: null, brand: null }).map((t) => t.name);
+    const names = storeTools({ commerce: null, website: await fakeWebsite(), apps: new AppsRepo(db), forms: null, images: null, builder: null }).map((t) => t.name);
     expect(names).not.toContain("create_product");
     expect(names).toContain("create_app");
   });
@@ -122,20 +106,37 @@ describe("storeTools", () => {
     ]);
   });
 
-  it("update_page_block merges fields, keeps block identity, and null clears a field", async () => {
-    const { tools } = await setup();
-    const page = (await tools.get("update_page_block")!.run({ page: "home", block_key: "hero", fields: { headline: "New", image: null, _type: "evil" } })) as { blocks: Block[] };
-    expect(page.blocks[0]).toEqual({ _type: "marketing_hero", _version: 1, _key: "hero", headline: "New" });
-    expect(page.blocks[1]!.headline).toBe("Buy");
+  it("update_section merges fields, keeps id and type, and null removes an optional field", async () => {
+    const { tools, store } = await setup();
+    await tools.get("update_section")!.run({ page: "home", id: "promo", changes: { heading: "New drop", eyebrow: null, type: "faq", id: "evil" } });
+    const home = (await store.getPage("home"))!;
+    expect(home.sections[0]).toMatchObject({ id: "promo", type: "promo", heading: "New drop", button: { label: "Shop now", href: "/shop" } });
+    expect(home.sections[0]).not.toHaveProperty("eyebrow");
+    await expect(tools.get("update_section")!.run({ page: "home", id: "promo", changes: { layout: "sideways" } })).rejects.toThrow();
   });
 
-  it("add_page_block inserts after a block with the type's current version", async () => {
-    const { tools } = await setup();
-    const page = (await tools.get("add_page_block")!.run({ page: "home", block_type: "marketing_features", fields: { headline: "Why us" }, after_block_key: "hero" })) as { blocks: Block[] };
-    expect(page.blocks.map((b) => b._type)).toEqual(["marketing_hero", "marketing_features", "marketing_cta"]);
-    expect(page.blocks[1]).toMatchObject({ _version: 2, headline: "Why us" });
-    expect(page.blocks[1]!._key).toMatch(/^sr-/);
-    await expect(tools.get("add_page_block")!.run({ page: "home", block_type: "nope", fields: {} })).rejects.toThrow("Unknown block type");
+  it("add_section validates, adds an id, and inserts after another section; move and remove work", async () => {
+    const { tools, store } = await setup();
+    const r = (await tools.get("add_section")!.run({ page: "home", section: { type: "testimonials", items: [{ quote: "Love them", author: "Ann", rating: 5 }] }, after: "promo" })) as { sections: { id: string; type: string }[] };
+    expect(r.sections.map((s) => s.type)).toEqual(["promo", "testimonials", "incentives", "products", "faq"]);
+    expect(r.sections[1]!.id).toBe("testimonials-1");
+    await expect(tools.get("add_section")!.run({ page: "home", section: { type: "nope" } })).rejects.toThrow();
+    await tools.get("move_section")!.run({ page: "home", id: "testimonials-1", position: 0 });
+    await tools.get("remove_section")!.run({ page: "home", id: "faq" });
+    expect(((await store.getPage("home")) as Page).sections.map((s) => s.id)).toEqual(["testimonials-1", "promo", "incentives", "products"]);
+  });
+
+  it("create_page refuses reserved addresses; update_website merges brand and validates the theme", async () => {
+    const { tools, store } = await setup();
+    await expect(tools.get("create_page")!.run({ slug: "shop", title: "Shop", sections: [] })).rejects.toThrow("used by the store");
+    await tools.get("create_page")!.run({ slug: "lookbook", title: "Lookbook", sections: [{ type: "text", body: "Hello" }] });
+    expect((await store.getPage("lookbook"))!.sections[0]).toMatchObject({ id: "text-1", type: "text", align: "left" });
+    await tools.get("update_website")!.run({ brand: { primary: "#e11d48" }, announcement: "Free shipping" });
+    await tools.get("update_website")!.run({ brand: { accent: "#000" } });
+    const site = await store.getSite();
+    expect(site.brand).toMatchObject({ primary: "#e11d48", accent: "#000" });
+    expect(site.announcement).toBe("Free shipping");
+    await expect(tools.get("update_website")!.run({ theme: "neon" })).rejects.toThrow("Unknown theme");
   });
 
   it("update_product maps billing: an interval makes a subscription, one_time removes it", async () => {

@@ -55,7 +55,7 @@ export class AnthropicProvider implements ModelProvider {
     const tools = input.tools.map((t) => ({
       name: t.name,
       description: t.description,
-      input_schema: z.toJSONSchema(t.input, { io: "input" }) as Anthropic.Beta.Messages.BetaTool.InputSchema,
+      input_schema: (t.jsonSchema ?? z.toJSONSchema(t.input, { io: "input" })) as Anthropic.Beta.Messages.BetaTool.InputSchema,
     }));
     const actions: ToolAction[] = [];
 
@@ -76,7 +76,7 @@ export class AnthropicProvider implements ModelProvider {
         .catch((err: unknown) => {
           // Client-side SDK errors (not API/network errors) mean no credentials were found.
           if (err instanceof Anthropic.AnthropicError && !(err instanceof Anthropic.APIError)) {
-            throw new Error("The AI provider isn't set up yet. Add ANTHROPIC_API_KEY to the .env file and restart Open Sell.");
+            throw new Error("The AI provider isn't set up yet. Add your Anthropic key in Settings → Keys.");
           }
           throw err;
         });

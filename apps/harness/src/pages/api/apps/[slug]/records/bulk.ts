@@ -16,7 +16,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     const { action, ids } = Body.parse(await request.json());
     if (action === "archive") return json({ changed: await apps.archiveRecords(slug, { ids }) });
     if (action === "restore") return json({ changed: await apps.archiveRecords(slug, { ids }, false) });
-    if (!commerce) throw new Error("Connect Stripe to keep customers");
+    if (!commerce) throw new Error("Connect your payment provider to keep customers");
     const records = (await apps.listRecords(slug, { archived: "all", limit: 5000 })).filter((r) => (ids ? ids.includes(r.id) : !r.archivedAt));
     return json(await addToCustomers({ commerce, apps }, slug, records));
   } catch (err) {

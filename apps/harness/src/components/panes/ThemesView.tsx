@@ -1,89 +1,61 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../lib/client.ts";
-import { Icon } from "../icons.tsx";
+import { CheckIcon, EyeIcon } from "lucide-react";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { SitePreview } from "../SitePreview.tsx";
 
 interface Theme {
   id: string;
   name: string;
   description: string;
-  fonts: { body: { name: string; weights: number[] }; display: { name: string; weights: number[] } };
+  fonts: { body: { name: string }; display: { name: string } };
+  google: string | null; // the theme's Google Fonts stylesheet
   preview: { bg: string; surface: string; text: string; muted: string; brand: string; onBrand: string; accent: string; radius: number; buttonRadius: number; uppercase?: boolean; serif?: boolean };
 }
 
-/** Loads each theme's fonts from Google Fonts once, so previews show the real typefaces. */
-function useThemeFonts(themes: Theme[]) {
-  useEffect(() => {
-    if (!themes.length || document.getElementById("theme-fonts")) return;
-    const families = new Map<string, Set<number>>();
-    for (const t of themes) {
-      for (const f of [t.fonts.body, t.fonts.display]) {
-        const set = families.get(f.name) ?? new Set();
-        f.weights.forEach((w) => set.add(w));
-        families.set(f.name, set);
-      }
-    }
-    const query = [...families]
-      .map(([name, weights]) => `family=${encodeURIComponent(name).replace(/%20/g, "+")}:wght@${[...weights].sort((a, b) => a - b).join(";")}`)
-      .join("&");
-    const link = Object.assign(document.createElement("link"), { id: "theme-fonts", rel: "stylesheet", href: `https://fonts.googleapis.com/css2?${query}&display=swap` });
-    document.head.append(link);
-  }, [themes]);
-}
-
-interface StoreLook {
-  name: string | null;
-  hero: string | null;
-  products: { name: string; price: string | null; image: string | null }[];
-}
-
-/** A miniature storefront in the theme's fonts, colours and shapes, using the store's own name and photos. */
-function Preview({ theme, store, fallbackName }: { theme: Theme; store: StoreLook; fallbackName: string }) {
-  const p = theme.preview;
-  const display = `"${theme.fonts.display.name}", ${p.serif ? "serif" : "sans-serif"}`;
-  const body = `"${theme.fonts.body.name}", sans-serif`;
-  const upper = p.uppercase ? "uppercase" : "none";
-  const square = !p.radius;
-  const tiles = store.products.length ? store.products : [{ name: "Product", price: "$0", image: null }, { name: "Product", price: "$0", image: null }, { name: "Product", price: "$0", image: null }];
+/**
+ * The theme on the store's real home page: the top of it (header and hero) rendered at desktop
+ * width in a frame and scaled to fit the card, so every card features the merchant's own hero.
+ */
+function HeroShot({ src, label }: { src: string; label: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.25);
+  const [loaded, setLoaded] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => e && setScale(e.contentRect.width / 1280));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <div className="theme-preview" style={{ background: p.bg, color: p.text, fontFamily: body }} aria-hidden="true">
-      <div className="tp-nav" style={{ borderRadius: square ? 0 : 999, border: square ? `2px solid ${p.text}` : undefined, background: p.bg }}>
-        <span style={{ fontWeight: 600, textTransform: upper, fontFamily: p.serif ? display : body }}>{store.name ?? fallbackName}</span>
-        <span className="tp-links" style={{ color: p.muted, textTransform: upper }}>Shop · Drops</span>
-      </div>
-      <div className="tp-hero-row">
-        <div>
-          <div className="tp-hero" style={{ fontFamily: display, textTransform: upper, fontWeight: p.uppercase || p.serif ? 400 : 600 }}>
-            New season.
-          </div>
-          <span className="tp-btn" style={{ background: p.brand, color: p.onBrand, borderRadius: p.buttonRadius, boxShadow: p.uppercase ? `3px 3px 0 ${p.accent}` : undefined, textTransform: upper }}>
-            Shop all
-          </span>
-        </div>
-        {store.hero && <img className="tp-hero-img" src={store.hero} alt="" style={{ borderRadius: square ? 0 : Math.min(Number(p.radius), 14), border: square ? `2px solid ${p.text}` : undefined }} />}
-      </div>
-      <div className="tp-grid">
-        {tiles.map((t, i) => (
-          <div key={i} className="tp-product">
-            <div className="tp-tile" style={{ background: p.surface, borderRadius: p.radius, border: square ? `2px solid ${p.text}` : undefined }}>
-              {t.image && <img src={t.image} alt="" style={{ borderRadius: square ? 0 : Number(p.radius) - 2 }} />}
-            </div>
-            <span className="tp-name" style={{ textTransform: upper, fontFamily: p.serif ? display : body }}>{t.name}</span>
-            <span className="tp-price" style={{ color: p.muted }}>{t.price}</span>
-          </div>
-        ))}
-      </div>
+    <div ref={box} className="relative aspect-[16/10] overflow-hidden bg-muted" aria-hidden="true">
+      {!loaded && <Skeleton className="absolute inset-0 rounded-none" />}
+      <iframe
+        src={src}
+        title={label}
+        tabIndex={-1}
+        loading="lazy"
+        onLoad={() => setLoaded(true)}
+        className={cn("pointer-events-none absolute top-0 left-0 origin-top-left border-0 transition-opacity", loaded ? "opacity-100" : "opacity-0")}
+        style={{ width: 1280, height: 800, transform: `scale(${scale})` }}
+      />
     </div>
   );
 }
 
 /** Pick the website's look. Switching a theme keeps pages, products, forms and the cart. */
-export function ThemesView({ storeName, onApplied }: { storeName: string; onApplied: () => void }) {
-  const [data, setData] = useState<{ themes: Theme[]; current: string | null; managed: boolean; siteUrl: string; store: StoreLook } | null>(null);
+export function ThemesView({ onApplied }: { storeName?: string; onApplied: () => void }) {
+  const [data, setData] = useState<{ themes: Theme[]; current: string | null; managed: boolean; siteUrl: string } | null>(null);
   const [previewing, setPreviewing] = useState<Theme | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  useThemeFonts(data?.themes ?? []);
 
   useEffect(() => {
     api<typeof data & object>("/api/themes").then(setData).catch((e) => setMessage(String(e)));
@@ -106,52 +78,47 @@ export function ThemesView({ storeName, onApplied }: { storeName: string; onAppl
 
   return (
     <>
-      <header className="view-header">
-        <div>
-          <h1>Themes</h1>
-          <p className="muted">The overall look of your website. Your pages, products and cart stay the same.</p>
-        </div>
-      </header>
-      {message && <p className="notice">{message}</p>}
-      {data && !data.managed && (
-        <div className="card empty">
-          <h3>Themes aren't available here</h3>
-          <p>Open Sell is connected to an existing EmDash site (EMDASH_URL), so its look is managed there.</p>
-        </div>
+      <PageHeader title="Themes" />
+      {message && (
+        <Alert className="mb-4">
+          <AlertDescription>{message}</AlertDescription>
+        </Alert>
       )}
-      <div className="themes">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
         {data?.themes.map((t) => {
           const active = data.current === t.id;
           return (
-            <article key={t.id} className={`theme-card${active ? " active" : ""}`}>
-              <Preview theme={t} store={data.store} fallbackName={storeName} />
-              <div className="theme-info">
-                <div className="theme-title">
-                  <h3>{t.name}</h3>
-                  {active && (
-                    <span className="pill ok">
-                      <Icon name="check" size={12} /> Current
-                    </span>
-                  )}
+            <Card key={t.id} className={cn("gap-0 overflow-hidden py-0", active && "ring-2 ring-primary")}>
+              <HeroShot src={`${data.siteUrl}/?os_theme=${encodeURIComponent(t.id)}`} label={`Your home page in ${t.name}`} />
+              <CardContent className="space-y-3 border-t p-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-semibold">{t.name}</h3>
+                    {active && (
+                      <Badge>
+                        <CheckIcon /> Current
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-sm leading-relaxed text-muted-foreground">{t.description}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {t.fonts.display.name} + {t.fonts.body.name}
+                  </p>
                 </div>
-                <p className="muted">{t.description}</p>
-                <p className="theme-fonts">
-                  {t.fonts.display.name} + {t.fonts.body.name}
-                </p>
                 {data.managed && (
-                  <div className="theme-actions">
-                    <button className="primary" onClick={() => setPreviewing(t)}>
-                      <Icon name="external" size={14} /> Preview
-                    </button>
+                  <div className="flex gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setPreviewing(t)}>
+                      <EyeIcon /> Preview
+                    </Button>
                     {!active && (
-                      <button className="primary" onClick={() => apply(t)} disabled={busy !== null}>
+                      <Button size="sm" onClick={() => apply(t)} disabled={busy !== null}>
                         {busy === t.id ? "Switching…" : "Use this theme"}
-                      </button>
+                      </Button>
                     )}
                   </div>
                 )}
-              </div>
-            </article>
+              </CardContent>
+            </Card>
           );
         })}
       </div>

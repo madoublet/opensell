@@ -25,7 +25,7 @@ export class OpenRouterImageGenerator implements ImageGenerator {
   }
 
   async generate(input: { prompt: string; aspectRatio: string }): Promise<GeneratedImage> {
-    if (!this.apiKey) throw new Error("Image generation needs an OpenRouter API key (OPENROUTER_API_KEY in .env)");
+    if (!this.apiKey) throw new Error("Image generation needs an OpenRouter key: add one in Settings → Keys");
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}`, "X-Title": "Open Sell" },

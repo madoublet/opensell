@@ -13,7 +13,7 @@ const order: Order = {
   customerId: "cus_1",
   customerEmail: "ella@example.com",
   customerName: "Ella B.",
-  lineItems: [{ description: "Gift card", quantity: 2, amountTotal: 4500 }],
+  lineItems: [{ description: "Gift card", quantity: 2, amountTotal: 4500, productId: "prod_1", priceId: "price_1" }],
   paymentStatus: "paid",
   mode: "payment",
   dashboardUrl: "",

@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
+import { Redo2Icon, Undo2Icon } from "lucide-react";
 import { api } from "../../lib/client.ts";
+import { EmptyState } from "@/components/layout/EmptyState";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 interface Checkpoint {
   id: string;
@@ -10,6 +17,7 @@ interface Checkpoint {
   external: { tool: string; label: string }[];
   undoes: string | null;
   undoneBy: string | null;
+  legacy: boolean;
 }
 
 const sourceLabel: Record<string, string> = { agent: "Assistant", settings: "Settings", undo: "Undo" };
@@ -50,53 +58,52 @@ export function HistoryView({ version, onChange }: { version: number; onChange: 
 
   return (
     <>
-      <header className="view-header">
-        <div>
-          <h1>History</h1>
-          <p className="muted">Every change to your website, from the assistant or Settings. Undo any of them; undoing is recorded too, so you can redo.</p>
-        </div>
-      </header>
-      {error && <p className="notice">{error}</p>}
-      {data && !data.available && (
-        <div className="card empty">
-          <h3>History isn't available here</h3>
-          <p>It covers the site Open Sell runs. This Open Sell is connected to an existing site.</p>
-        </div>
+      <PageHeader title="History" />
+      {error && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       )}
+      {data && !data.available && <EmptyState title="History isn't available here">It covers the site Open Sell runs. This Open Sell is connected to an existing site.</EmptyState>}
       {data?.available && data.checkpoints.length === 0 && (
-        <div className="card empty">
-          <h3>No changes yet</h3>
-          <p>When the assistant or Settings changes your site, it shows up here, ready to undo.</p>
-        </div>
+        <EmptyState title="No changes yet">When the assistant or Settings changes your site, it shows up here, ready to undo.</EmptyState>
       )}
       {data && data.checkpoints.length > 0 && (
-        <ol className="timeline">
+        <ol className="relative max-w-3xl space-y-0 before:absolute before:top-3 before:bottom-3 before:left-[7px] before:w-px before:bg-border">
           {data.checkpoints.map((cp) => (
-            <li key={cp.id} className={`timeline__item${cp.undoneBy ? " is-undone" : ""}`}>
-              <span className={`timeline__dot timeline__dot--${cp.source}`} aria-hidden="true" />
-              <div className="timeline__body">
-                <div className="timeline__top">
-                  <span className="timeline__label">{cp.label}</span>
-                  <span className="timeline__meta">
+            <li key={cp.id} className={cn("relative grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-4 py-3", cp.undoneBy && "opacity-50")}>
+              <span
+                aria-hidden="true"
+                className={cn("relative z-10 mt-1 size-[15px] rounded-full border-[3px] border-background ring-1 ring-border", cp.source === "undo" ? "bg-muted-foreground" : cp.source === "settings" ? "bg-background" : "bg-primary")}
+              />
+              <div className="min-w-0 space-y-1.5">
+                <div>
+                  <p className="line-clamp-2 text-sm font-medium">{cp.label}</p>
+                  <p className="text-xs text-muted-foreground">
                     {sourceLabel[cp.source] ?? cp.source} · {when(cp.createdAt)}
-                  </span>
+                  </p>
                 </div>
                 {cp.changes.length > 0 && (
-                  <ul className="timeline__changes">
+                  <div className="flex flex-wrap gap-1.5">
                     {cp.changes.map((c, i) => (
-                      <li key={i}>{c.label}</li>
+                      <Badge key={i} variant="secondary">
+                        {c.label}
+                      </Badge>
                     ))}
-                  </ul>
+                  </div>
                 )}
-                {cp.external.length > 0 && <p className="timeline__external">Not undoable here: {cp.external.map((e) => e.label.toLowerCase()).join(", ")}</p>}
+                {cp.external.length > 0 && <p className="text-xs text-amber-700">Not undoable here: {cp.external.map((e) => e.label.toLowerCase()).join(", ")}</p>}
               </div>
-              <div className="timeline__actions">
+              <div>
                 {cp.undoneBy ? (
-                  <span className="pill">Undone</span>
+                  <Badge variant="outline">Undone</Badge>
+                ) : cp.legacy ? (
+                  <span className="text-xs text-muted-foreground">Previous website</span>
                 ) : cp.changes.length > 0 ? (
-                  <button className="primary" onClick={() => undo(cp)} disabled={busy !== null}>
+                  <Button variant="outline" size="sm" onClick={() => undo(cp)} disabled={busy !== null}>
+                    {cp.source === "undo" ? <Redo2Icon /> : <Undo2Icon />}
                     {busy === cp.id ? "Undoing…" : cp.source === "undo" ? "Redo" : "Undo"}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
             </li>

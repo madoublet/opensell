@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AppsRepo, migrate, openSqlite, type CommerceProvider, type ContentProvider, type ProductUpdate } from "@opensell/data";
+import { AppsRepo, migrate, openSqlite, type CommerceProvider, type ProductUpdate } from "@opensell/data";
 import type { ImageGenerator } from "./providers/openrouter-image.ts";
 import { storeTools, type ImageStudio } from "./tools.ts";
 import type { ModelProvider, TurnEvent, TurnInput } from "./types.ts";
@@ -26,16 +26,16 @@ async function deps() {
     generator,
     upload: async (img) => {
       uploads.push(img.filename);
-      return { id: "m1", url: "http://site/_emdash/api/media/file/a.jpg", image: { id: "m1", src: "/_emdash/api/media/file/a.jpg", alt: img.alt, filename: img.filename, mimeType: img.mimeType } };
+      return { url: "/site/media/a.jpg", publicUrl: "https://shop.example/media/a.jpg", image: { src: "/media/a.jpg", alt: img.alt } };
     },
   };
-  return { db, commerce, images, updates, uploads, content: { name: "fake" } as unknown as ContentProvider };
+  return { db, commerce, images, updates, uploads };
 }
 
 describe("Designer (generate_image)", () => {
   it("reports its spend, uploads the image and makes it the product's main photo", async () => {
     const d = await deps();
-    const tool = storeTools({ commerce: d.commerce, content: d.content, apps: new AppsRepo(d.db), cart: null, forms: null, themes: null, images: d.images, builder: null, styles: null, brand: null }).find((t) => t.name === "generate_image")!;
+    const tool = storeTools({ commerce: d.commerce, website: null, apps: new AppsRepo(d.db), forms: null, images: d.images, builder: null }).find((t) => t.name === "generate_image")!;
     const events: TurnEvent[] = [];
     const input = tool.input.parse({ description: "A white everyday running sneaker", purpose: "product", alt: "White running sneaker", product_id: "prod_1" });
     const result = (await tool.run(input, { emit: (e) => events.push(e) })) as { image: { id: string }; attachedToProduct: string };
@@ -45,9 +45,9 @@ describe("Designer (generate_image)", () => {
       { type: "usage", usage: expect.objectContaining({ agent: "designer", costUsd: 0.07 }) },
     ]);
     expect(d.uploads[0]).toMatch(/^white-running-sneaker-\d+\.jpg$/);
-    expect(result).toMatchObject({ image: { id: "m1" }, attachedToProduct: "Runner", usedAsLogo: false });
-    expect(d.updates).toEqual([{ id: "prod_1", images: ["http://site/_emdash/api/media/file/a.jpg", "http://old.jpg"] }]);
-    expect(tool.display?.(result)).toEqual({ image: "http://site/_emdash/api/media/file/a.jpg" });
+    expect(result).toMatchObject({ image: { src: "/media/a.jpg" }, attachedToProduct: "Runner", usedAsLogo: false });
+    expect(d.updates).toEqual([{ id: "prod_1", images: ["https://shop.example/media/a.jpg", "http://old.jpg"] }]);
+    expect(tool.display?.(result)).toEqual({ image: "/site/media/a.jpg" });
   });
 });
 
@@ -65,13 +65,13 @@ describe("Builder (ask_builder)", () => {
         return { text: "Built two apps.", transcript: [], actions: [{ tool: "list_apps", input: {}, ok: true, result: [] }] };
       },
     };
-    const tools = storeTools({ commerce: null, content: d.content, apps: new AppsRepo(d.db), cart: null, forms: null, themes: null, images: null, builder: { provider: builder, system: "be a builder" }, styles: null, brand: null });
+    const tools = storeTools({ commerce: null, website: null, apps: new AppsRepo(d.db), forms: null, images: null, builder: { provider: builder, system: "be a builder" } });
     const events: TurnEvent[] = [];
     const result = await tools.find((t) => t.name === "ask_builder")!.run({ task: "Set up bookings and a client list for a salon" }, { emit: (e) => events.push(e) });
     expect(result).toEqual({ report: "Built two apps.", steps: 1 });
     expect(seen!.tools.map((t) => t.name)).not.toContain("ask_builder");
     expect(seen!.system).toBe("be a builder");
-    expect(events.map((e) => (e.type === "usage" ? e.usage.agent : e.type === "action" ? e.action.agent : `${e.agent}:${e.state}`))).toEqual([
+    expect(events.map((e) => (e.type === "usage" ? e.usage.agent : e.type === "action" ? e.action.agent : e.type === "activity" ? `${e.agent}:${e.state}` : `${e.type}:${e.tool}`))).toEqual([
       "builder:start",
       "builder",
       "builder",

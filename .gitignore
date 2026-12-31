@@ -3,6 +3,7 @@ dist/
 .astro/
 .env
 *.db
+*.db.*
 *.db-journal
 .DS_Store
 # EmDash sites Open Sell creates and runs locally

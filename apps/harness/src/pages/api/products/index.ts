@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { MAX_PRODUCT_FEATURES, MAX_PRODUCT_IMAGES } from "@opensell/data";
+import { toCatalog } from "@opensell/site";
 import { z } from "zod";
 import { errorMessage, getContext, json } from "../../../lib/server.ts";
 
@@ -7,7 +8,11 @@ export const GET: APIRoute = async () => {
   const c = await getContext();
   if (!c.commerce) return json({ stripeConfigured: false, products: [] });
   try {
-    return json({ stripeConfigured: true, products: await c.commerce.listProducts() });
+    const products = await c.commerce.listProducts();
+    // Each listed product's page on the website (the live site once published, else the preview), with the storefront's own slugs.
+    const base = c.storefront.liveUrl ?? "/site";
+    const pages = new Map(toCatalog(products, "usd").map((p) => [p.id, `${base}/products/${p.slug}`]));
+    return json({ stripeConfigured: true, live: Boolean(c.storefront.liveUrl), products: products.map((p) => ({ ...p, pageUrl: pages.get(p.id) ?? null })) });
   } catch (err) {
     return json({ stripeConfigured: true, products: [], error: errorMessage(err) });
   }

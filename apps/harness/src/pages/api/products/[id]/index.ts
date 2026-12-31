@@ -31,7 +31,7 @@ const ProductUpdateInput = z.object({
 
 export const PATCH: APIRoute = async ({ params, request }) => {
   const c = await getContext();
-  if (!c.commerce) return json({ error: "Stripe is not connected" }, 503);
+  if (!c.commerce) return json({ error: "No payment provider is connected" }, 503);
   try {
     return json({ product: await c.commerce.updateProduct(params.id!, ProductUpdateInput.parse(await request.json())) });
   } catch (err) {

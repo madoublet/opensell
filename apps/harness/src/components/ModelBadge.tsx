@@ -10,12 +10,6 @@ const brands: [RegExp, SimpleIcon][] = [
   [/qwen/i, siQwen],
 ];
 
-const providerNames: Record<string, string> = {
-  anthropic: "Anthropic API",
-  openrouter: "OpenRouter",
-  "openai-compatible": "OpenAI-compatible",
-};
-
 /** "anthropic/claude-haiku-5.5" → "Claude Haiku 5.5"; "claude-opus-5-5" → "Claude Opus 5.5". */
 export function modelDisplayName(model: string): string {
   const base = model.split("/").pop()!.replace(/:.*$/, "");
@@ -35,19 +29,5 @@ export function ModelLogo({ provider, model, size = 18 }: { provider: string; mo
     <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" style={icon ? { color: `#${icon.hex}` } : undefined} aria-hidden="true">
       <path d={icon?.path ?? "M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"} />
     </svg>
-  );
-}
-
-export function ModelBadge({ provider, model }: { provider: string; model: string }) {
-  return (
-    <div className="model-badge" title={`${model} via ${providerNames[provider] ?? provider}`}>
-      <span className="model-logo" aria-hidden="true">
-        <ModelLogo provider={provider} model={model} />
-      </span>
-      <span className="model-text">
-        <strong>{modelDisplayName(model)}</strong>
-        <span>via {providerNames[provider] ?? provider}</span>
-      </span>
-    </div>
   );
 }

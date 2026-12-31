@@ -8,6 +8,7 @@ export async function runTool(tool: AgentTool | undefined, name: string, rawInpu
   if (!parsed.success) {
     return { tool: name, input: rawInput, ok: false, result: { error: z.prettifyError(parsed.error) } };
   }
+  ctx.emit?.({ type: "tool", tool: name, input: parsed.data });
   try {
     const result = await tool.run(parsed.data, ctx);
     return { tool: name, input: parsed.data, ok: true, result, display: tool.display?.(result) };

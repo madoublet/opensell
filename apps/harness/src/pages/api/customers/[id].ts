@@ -5,7 +5,7 @@ import { errorMessage, getContext, json } from "../../../lib/server.ts";
 /** One customer: their Stripe details, orders and subscriptions, plus their records in every app (matched by email). */
 export const GET: APIRoute = async ({ params }) => {
   const { commerce, apps } = await getContext();
-  if (!commerce) return json({ error: "Connect Stripe to see customers" }, 400);
+  if (!commerce) return json({ error: "Connect your payment provider to see customers" }, 400);
   try {
     const first = await commerce.getCustomer(params.id!);
     if (!first) return json({ error: "That customer doesn't exist any more" }, 404);

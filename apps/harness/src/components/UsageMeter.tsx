@@ -33,7 +33,7 @@ export function UsageMeter({ session, today, live }: { session: Totals; today: T
   const total = session.inputTokens + session.outputTokens;
   return (
     <p
-      className={`composer-meta${live ? " live" : ""}`}
+      className={`mx-5 mt-1.5 mb-2 cursor-default truncate text-center text-[11px] text-muted-foreground tabular-nums ${live ? "text-foreground" : ""}`}
       title={`This chat: ${session.inputTokens.toLocaleString()} in / ${session.outputTokens.toLocaleString()} out tokens\nToday: ${(today.inputTokens + today.outputTokens).toLocaleString()} tokens, ${usd(today)}${session.costIncomplete || today.costIncomplete ? "\n≥ means some calls had no published price" : ""}`}
     >
       {tokens(total)} tokens this session · {tokens(today.inputTokens + today.outputTokens)} today ({usd(today)})

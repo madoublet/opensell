@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { customerFields } from "@opensell/data";
 import { errorMessage, getContext, json } from "../../../../lib/server.ts";
+import { previewAppRemoval, removeApp } from "../../../../lib/remove-app.ts";
 
 /**
  * An app's definition plus its records, everything its view needs. `?archived=1` returns the
@@ -17,8 +18,21 @@ export const GET: APIRoute = async ({ params, url }) => {
       apps.listRecords(app.slug, { archived }),
       apps.matchingIds(app.slug, { archived: true }),
     ]);
+    // ?remove=1: what removing it would take with it, for the confirm dialog.
+    if (url.searchParams.get("remove") === "1") return json({ removal: await previewAppRemoval(await getContext(), app.slug) });
     return json({ app, records, archivedCount: archivedIds.length, canAddCustomers: Boolean(commerce && customerFields(app).email) });
   } catch (err) {
     return json({ error: errorMessage(err) }, 500);
+  }
+};
+
+/** Removes the app with its records, the website forms that save into it, and the sections that use them. */
+export const DELETE: APIRoute = async ({ params }) => {
+  const c = await getContext();
+  try {
+    await removeApp(c, params.slug!);
+    return json({ ok: true });
+  } catch (err) {
+    return json({ error: errorMessage(err) }, 400);
   }
 };

@@ -28,3 +28,10 @@ export function startStockSync(commerce: CommerceProvider, intervalMs = 60_000) 
   g.__opensellStockSync.unref?.();
   void tick();
 }
+
+/** Stops the backstop (Stripe was disconnected). */
+export function stopStockSync() {
+  const g = globalThis as { __opensellStockSync?: ReturnType<typeof setInterval> };
+  if (g.__opensellStockSync) clearInterval(g.__opensellStockSync);
+  g.__opensellStockSync = undefined;
+}

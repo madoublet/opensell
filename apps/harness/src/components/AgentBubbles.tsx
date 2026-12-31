@@ -1,3 +1,5 @@
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { ModelLogo, modelDisplayName } from "./ModelBadge.tsx";
 
 export interface AgentMember {
@@ -42,7 +44,11 @@ export function AgentTeam(props: {
         role="radio"
         aria-checked={isSelected}
         aria-label={`${m.label}${props.working.has(m.role) ? ", working" : ""}`}
-        className={`bubble-agent bubble-agent--${m.role}${isSelected ? " is-selected" : ""}${props.working.has(m.role) ? " is-working" : ""}`}
+        className={cn(
+          "grid size-9 place-items-center rounded-full border bg-background shadow-xs transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:-translate-y-0.5 hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none",
+          isSelected && "ring-2 ring-brand ring-offset-2 ring-offset-background",
+          props.working.has(m.role) && "animate-[agent-bounce_0.9s_cubic-bezier(0.34,1.56,0.64,1)_infinite] ring-2 ring-brand/40 motion-reduce:animate-none",
+        )}
         onClick={() => props.onSelect(m.role === props.selected && m.role !== "assistant" ? "assistant" : m.role)}
         title={`${m.label}: ${blurbs[m.role]}${props.costs[m.role] ? ` ($${props.costs[m.role]!.toFixed(3)} this session)` : ""}`}
       >
@@ -52,22 +58,22 @@ export function AgentTeam(props: {
   };
 
   return (
-    <div className="team">
-      <div className="team-bubbles" role="radiogroup" aria-label="Who to ask">
+    <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+      <div className="flex items-center gap-2" role="radiogroup" aria-label="Who to ask">
         {members.map(bubble)}
       </div>
-      <div className="team-caption" aria-live="polite">
-        <div className="team-caption__title">
-          <span className="team-caption__name">{picked.label}</span>
+      <div className="flex min-w-0 flex-col gap-0.5" aria-live="polite">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="text-base font-semibold tracking-tight">{picked.label}</span>
           {pickedWorking ? (
-            <span className="team-caption__pill is-working">working…</span>
+            <Badge>working…</Badge>
           ) : (
-            <span className={`team-caption__pill${props.live ? " is-live" : ""}`} title="What this conversation has cost so far, across all agents">
+            <Badge variant="outline" className="font-normal text-muted-foreground tabular-nums" title="What this conversation has cost so far, across all agents">
               ${props.sessionCost.toFixed(props.sessionCost > 0 && props.sessionCost < 0.01 ? 3 : 2)} this session
-            </span>
+            </Badge>
           )}
         </div>
-        <div className="team-caption__model">
+        <div className="truncate text-xs text-muted-foreground">
           {modelDisplayName(picked.model)} · {providerNames[picked.provider] ?? picked.provider}
         </div>
       </div>

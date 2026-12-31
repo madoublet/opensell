@@ -1,7 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useCommerce } from "../CommerceContext.tsx";
+import { PendingImage } from "../PendingImage.tsx";
 import type { Product, ProductOption } from "@opensell/data";
-import { api } from "../../lib/client.ts";
-import { Icon } from "../icons.tsx";
+import { ArchiveIcon, SaveIcon, ChevronLeftIcon, ChevronRightIcon, ImagePlusIcon, PlusIcon, XIcon } from "lucide-react";
+import { api, REQUEST_HEADER } from "../../lib/client.ts";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
 // Stripe's limits (same as MAX_PRODUCT_IMAGES / MAX_PRODUCT_FEATURES in @opensell/data, which is
 // server code: browser components may only import its types).
@@ -34,7 +50,7 @@ const toMajor = (minor: number | null | undefined) =>
 const toMinor = (major: string) => Math.round(Number(major) * 100);
 
 /**
- * Add/edit page for a Stripe product (shown in place of the product list): photos, price and billing, features, shipping and
+ * Add/edit page for a product in the payment provider (shown in place of the product list): photos, price and billing, features, shipping and
  * variants (options like Size and Color; each sold combination is its own Stripe price).
  * `product` null means a new product.
  */
@@ -44,6 +60,7 @@ export function ProductForm(props: {
   onSaved: () => void;
 }) {
   const { product } = props;
+  const commerce = useCommerce();
   const fileInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(product?.name ?? "");
   const [description, setDescription] = useState(product?.description ?? "");
@@ -136,13 +153,14 @@ export function ProductForm(props: {
     const room = MAX_PRODUCT_IMAGES - images.length;
     const list = [...files].slice(0, Math.max(0, room));
     if (files.length > room)
-      setNotice(`Stripe allows up to ${MAX_PRODUCT_IMAGES} photos per product`);
+      setNotice(`Up to ${MAX_PRODUCT_IMAGES} photos per product`);
     setUploading((n) => n + list.length);
     for (const file of list) {
       try {
         const form = new FormData();
         form.set("file", file);
         const res = await fetch("/api/products/images", {
+        headers: REQUEST_HEADER,
           method: "POST",
           body: form,
         });
@@ -286,101 +304,64 @@ export function ProductForm(props: {
 
   const currency = (product?.currency ?? "usd").toUpperCase();
   return (
-    <form className="product-page" onSubmit={save}>
-      <header className="product-page__head">
-        <button type="button" className="product-page__back" onClick={props.onClose} aria-label="Back to products" title="Back to products">
-          <Icon name="back" size={18} />
-        </button>
-        <h1>{product ? product.name || "Edit product" : "New product"}</h1>
-        {product && (
-          <button
-            type="button"
-            className="danger"
-            onClick={archive}
-            disabled={busy}
-          >
-            Archive
-          </button>
-        )}
-        <button
-          type="submit"
-          className="primary"
-          disabled={busy || uploading > 0}
-        >
-          {busy ? "Saving…" : product ? "Save" : "Add product"}
-        </button>
-      </header>
-      <div className="product-form">
-        <div className="field">
-          <label htmlFor="product-name">Name *</label>
-          <input
-            id="product-name"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="product-description">Description</label>
-          <textarea
-            id="product-description"
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </div>
+    <form onSubmit={save} className="pb-8 [&>*:not(header)]:max-w-3xl">
+      <PageHeader
+        back={{ label: "Products", onClick: props.onClose }}
+        title={product ? product.name || "Edit product" : "New product"}
+        actions={
+          <>
+            {product && (
+              <Button type="button" variant="outline" onClick={archive} disabled={busy}>
+                <ArchiveIcon /> Archive
+              </Button>
+            )}
+            <Button type="submit" variant="outline" disabled={busy || uploading > 0}>
+              <SaveIcon /> {busy ? "Saving…" : product ? "Save" : "Add product"}
+            </Button>
+          </>
+        }
+      />
 
-        <section className="form-section">
-          <h3>
-            Photos{" "}
-            <span className="muted">
-              {images.length} of {MAX_PRODUCT_IMAGES} · the first is the main
-              photo
-            </span>
-          </h3>
-          <div className="photo-grid">
+      <div className="space-y-4">
+        <FormCard title="Details">
+          <div className="space-y-2">
+            <Label htmlFor="product-name">Name</Label>
+            <Input id="product-name" required value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="product-description">Description</Label>
+            <Textarea id="product-description" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+        </FormCard>
+
+        <FormCard title="Photos" description={`${images.length} of ${MAX_PRODUCT_IMAGES} · the first is the main photo. Or ask the assistant to generate product photos.`}>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-3">
             {images.map((src, i) => (
-              <figure key={src} className="photo-tile">
-                <img src={src} alt="" />
-                {i === 0 && <span className="photo-tile__main">Main</span>}
-                <div className="photo-tile__actions">
-                  <button
-                    type="button"
-                    aria-label="Move earlier"
-                    disabled={i === 0}
-                    onClick={() => move(i, -1)}
-                  >
-                    ‹
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Remove photo"
-                    onClick={() =>
-                      setImages((all) => all.filter((x) => x !== src))
-                    }
-                  >
-                    <Icon name="close" size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Move later"
-                    disabled={i === images.length - 1}
-                    onClick={() => move(i, 1)}
-                  >
-                    ›
-                  </button>
+              <figure key={src} className="group relative m-0 aspect-square overflow-hidden rounded-lg border bg-muted">
+                <PendingImage src={src} className="size-full" />
+                {i === 0 && <Badge className="absolute top-1.5 left-1.5">Main</Badge>}
+                <div className="absolute inset-x-0 bottom-0 flex justify-center gap-1 bg-gradient-to-t from-black/50 to-transparent p-1.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                  <Button type="button" variant="secondary" size="icon" className="size-7 rounded-full" aria-label="Move earlier" disabled={i === 0} onClick={() => move(i, -1)}>
+                    <ChevronLeftIcon />
+                  </Button>
+                  <Button type="button" variant="secondary" size="icon" className="size-7 rounded-full" aria-label="Remove photo" onClick={() => setImages((all) => all.filter((x) => x !== src))}>
+                    <XIcon />
+                  </Button>
+                  <Button type="button" variant="secondary" size="icon" className="size-7 rounded-full" aria-label="Move later" disabled={i === images.length - 1} onClick={() => move(i, 1)}>
+                    <ChevronRightIcon />
+                  </Button>
                 </div>
               </figure>
             ))}
             {images.length < MAX_PRODUCT_IMAGES && (
               <button
                 type="button"
-                className="photo-add"
+                className="flex aspect-square flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground disabled:opacity-50"
                 onClick={() => fileInput.current?.click()}
                 disabled={uploading > 0}
               >
-                <Icon name="image" size={20} />
-                <span>{uploading ? "Uploading…" : "Add photos"}</span>
+                <ImagePlusIcon className="size-5" />
+                {uploading ? "Uploading…" : "Add photos"}
               </button>
             )}
           </div>
@@ -395,301 +376,232 @@ export function ProductForm(props: {
               e.target.value = "";
             }}
           />
-          <span className="hint">
-            Or ask the assistant to generate product photos.
-          </span>
-        </section>
+        </FormCard>
 
-        <section className="form-section form-row">
-          <div className="field">
-            <label htmlFor="product-price">
-              {hasOptions ? "Default price" : "Price"} ({currency})
-              {billing !== "one_time" ? ` per ${billing}` : ""}
-              {!product && !hasOptions && " *"}
-            </label>
-            <input
-              id="product-price"
-              type="number"
-              step="0.01"
-              min="0"
-              inputMode="decimal"
-              required={!product && !hasOptions}
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-            />
+        <FormCard title="Pricing" description={product?.checkoutUrl ? "Existing checkout links keep the old price. Create a new link after changing it." : undefined}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="product-price">
+                {hasOptions ? "Default price" : "Price"} ({currency}){billing !== "one_time" ? ` per ${billing}` : ""}
+              </Label>
+              <Input
+                id="product-price"
+                type="number"
+                step="0.01"
+                min="0"
+                inputMode="decimal"
+                required={!product && !hasOptions}
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="product-billing">Billing</Label>
+              <Select value={billing} onValueChange={setBilling}>
+                <SelectTrigger id="product-billing" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="one_time">One-time payment</SelectItem>
+                  {/* Square's checkout can't take subscriptions; a product that already is one keeps its choice visible. */}
+                  {(commerce.capabilities.subscriptions || billing === "week") && <SelectItem value="week">Subscription, weekly</SelectItem>}
+                  {(commerce.capabilities.subscriptions || billing === "month") && <SelectItem value="month">Subscription, monthly</SelectItem>}
+                  {(commerce.capabilities.subscriptions || billing === "year") && <SelectItem value="year">Subscription, yearly</SelectItem>}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
-          <div className="field">
-            <label htmlFor="product-billing">Billing</label>
-            <select
-              id="product-billing"
-              value={billing}
-              onChange={(e) => setBilling(e.target.value)}
-            >
-              <option value="one_time">One-time payment</option>
-              <option value="week">Subscription, weekly</option>
-              <option value="month">Subscription, monthly</option>
-              <option value="year">Subscription, yearly</option>
-            </select>
-          </div>
-        </section>
-        {product?.checkoutUrl && (
-          <span className="hint">
-            Existing checkout links keep the old price. Create a new link after
-            changing it.
-          </span>
-        )}
+        </FormCard>
 
-        <section className="form-section">
-          <div className="form-section__head">
-            <h3>Variants</h3>
-            {!hasOptions && options.length < 3 && (
-              <button
-                type="button"
-                className="link-button small"
-                onClick={() => setOptions([{ name: "Size", values: "" }])}
-              >
-                + Add options like size or colour
-              </button>
-            )}
-          </div>
-          {hasOptions && (
+        <FormCard
+          title="Variants"
+          description={
+            commerce.name === "square"
+              ? "Options like size or colour. Each variant you sell is a variation of the item in Square, named by its choices (e.g. 10 / White)."
+              : commerce.name === "shopify"
+                ? "Options like size or colour. Each variant you sell is a variant of the product in Shopify, with its own price and stock."
+                : "Options like size or colour. Each variant you sell becomes its own price in Stripe; changing a variant's price creates a new one and keeps the old for past orders."
+          }
+        >
+          {hasOptions ? (
             <>
-              <div className="option-rows">
+              <div className="space-y-2">
                 {options.map((o, i) => (
-                  <div key={i} className="option-row">
-                    <input
+                  <div key={i} className="grid grid-cols-[150px_minmax(0,1fr)_auto] items-center gap-2">
+                    <Input
                       aria-label="Option name"
                       placeholder="Option, e.g. Size"
                       value={o.name}
-                      onChange={(e) =>
-                        setOptions((all) =>
-                          all.map((x, j) =>
-                            j === i ? { ...x, name: e.target.value } : x,
-                          ),
-                        )
-                      }
+                      onChange={(e) => setOptions((all) => all.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
                     />
-                    <input
+                    <Input
                       aria-label={`${o.name || "Option"} values`}
                       placeholder="Values, separated by commas, e.g. 9, 9.5, 10"
                       value={o.values}
-                      onChange={(e) =>
-                        setOptions((all) =>
-                          all.map((x, j) =>
-                            j === i ? { ...x, values: e.target.value } : x,
-                          ),
-                        )
-                      }
+                      onChange={(e) => setOptions((all) => all.map((x, j) => (j === i ? { ...x, values: e.target.value } : x)))}
                     />
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label="Remove option"
-                      onClick={() =>
-                        setOptions((all) => all.filter((_, j) => j !== i))
-                      }
-                    >
-                      <Icon name="close" size={14} />
-                    </button>
+                    <Button type="button" variant="ghost" size="icon" aria-label="Remove option" onClick={() => setOptions((all) => all.filter((_, j) => j !== i))}>
+                      <XIcon />
+                    </Button>
                   </div>
                 ))}
               </div>
               {options.length < 3 && (
-                <button
-                  type="button"
-                  className="link-button small"
-                  onClick={() =>
-                    setOptions((all) => [
-                      ...all,
-                      { name: all.length === 1 ? "Color" : "", values: "" },
-                    ])
-                  }
-                >
-                  + Add another option
-                </button>
+                <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setOptions((all) => [...all, { name: all.length === 1 ? "Color" : "", values: "" }])}>
+                  <PlusIcon /> Add another option
+                </Button>
               )}
               {variants.length > 0 && (
-                <div className="table-wrap variant-table">
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th>Sell</th>
-                        <th>Variant</th>
-                        <th className="num">Price</th>
-                        {trackInventory && <th className="num">Stock</th>}
-                        {images.length > 0 && <th>Photo</th>}
-                      </tr>
-                    </thead>
-                    <tbody>
+                <div className="overflow-hidden rounded-lg border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead className="w-14 pl-4">Sell</TableHead>
+                        <TableHead>Variant</TableHead>
+                        <TableHead className="w-32 text-right">Price</TableHead>
+                        {trackInventory && <TableHead className="w-24 text-right">Stock</TableHead>}
+                        {images.length > 0 && <TableHead className="w-36">Photo</TableHead>}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {variants.map((v) => (
-                        <tr
-                          key={v.key}
-                          className={v.sell ? undefined : "is-off"}
-                        >
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={`Sell ${v.key}`}
-                              checked={v.sell}
-                              onChange={(e) =>
-                                setVariant(v.key, { sell: e.target.checked })
-                              }
-                            />
-                          </td>
-                          <td>{v.key}</td>
-                          <td className="num">
-                            <input
-                              className="price-input"
+                        <TableRow key={v.key} className={cn(!v.sell && "text-muted-foreground")}>
+                          <TableCell className="pl-4">
+                            <Checkbox aria-label={`Sell ${v.key}`} checked={v.sell} onCheckedChange={(c) => setVariant(v.key, { sell: c === true })} />
+                          </TableCell>
+                          <TableCell className="font-medium">{v.key}</TableCell>
+                          <TableCell className="text-right">
+                            <Input
+                              className="ml-auto h-8 w-28 text-right"
                               type="number"
                               step="0.01"
                               min="0"
                               inputMode="decimal"
                               aria-label={`${v.key} price`}
                               value={v.price}
-                              onChange={(e) =>
-                                setVariant(v.key, { price: e.target.value })
-                              }
+                              onChange={(e) => setVariant(v.key, { price: e.target.value })}
                             />
-                          </td>
+                          </TableCell>
                           {trackInventory && (
-                            <td className="num">
-                              <input
-                                className="price-input stock-input"
+                            <TableCell className="text-right">
+                              <Input
+                                className="ml-auto h-8 w-20 text-right"
                                 type="number"
                                 step="1"
                                 min="0"
                                 inputMode="numeric"
-                                aria-label={`${v.key} stock`}
                                 placeholder="—"
+                                aria-label={`${v.key} stock`}
                                 value={v.stock}
-                                onChange={(e) =>
-                                  setVariant(v.key, { stock: e.target.value })
-                                }
+                                onChange={(e) => setVariant(v.key, { stock: e.target.value })}
                               />
-                            </td>
+                            </TableCell>
                           )}
                           {images.length > 0 && (
-                            <td>
-                              <select
-                                aria-label={`${v.key} photo`}
-                                value={v.image ?? ""}
-                                onChange={(e) =>
-                                  setVariant(v.key, {
-                                    image: e.target.value || null,
-                                  })
-                                }
-                              >
-                                <option value="">Main photo</option>
-                                {images.map((src, i) => (
-                                  <option key={src} value={src}>
-                                    Photo {i + 1}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
+                            <TableCell>
+                              <Select value={v.image ?? "main"} onValueChange={(val) => setVariant(v.key, { image: val === "main" ? null : val })}>
+                                <SelectTrigger size="sm" className="w-32" aria-label={`${v.key} photo`}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="main">Main photo</SelectItem>
+                                  {images.map((src, i) => (
+                                    <SelectItem key={src} value={src}>
+                                      Photo {i + 1}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </TableCell>
                           )}
-                        </tr>
+                        </TableRow>
                       ))}
-                    </tbody>
-                  </table>
+                    </TableBody>
+                  </Table>
                 </div>
               )}
-              <span className="hint">
-                Each variant you sell becomes its own price in Stripe. Changing
-                a variant's price creates a new Stripe price; the old one is
-                kept for past orders.
-              </span>
             </>
+          ) : (
+            <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setOptions([{ name: "Size", values: "" }])}>
+              <PlusIcon /> Add options like size or colour
+            </Button>
           )}
-        </section>
+        </FormCard>
 
-        <section className="form-section">
-          <h3>
-            Features{" "}
-            <span className="muted">
-              short selling points on the product page
-            </span>
-          </h3>
+        <FormCard
+          title="Features"
+          description={
+            commerce.capabilities.featureChars
+              ? `Short selling points shown on the product page. ${commerce.label} keeps them in one field of ${commerce.capabilities.featureChars} characters (${features.join("\n").length} used).`
+              : "Short selling points shown on the product page."
+          }
+        >
           {features.map((f, i) => (
-            <div key={i} className="option-row option-row--single">
-              <input
+            <div key={i} className="flex items-center gap-2">
+              <Input
                 aria-label={`Feature ${i + 1}`}
                 maxLength={80}
                 placeholder="e.g. Recycled rubber sole"
                 value={f}
-                onChange={(e) =>
-                  setFeatures((all) =>
-                    all.map((x, j) => (j === i ? e.target.value : x)),
-                  )
-                }
+                onChange={(e) => setFeatures((all) => all.map((x, j) => (j === i ? e.target.value : x)))}
               />
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Remove feature"
-                onClick={() =>
-                  setFeatures((all) => all.filter((_, j) => j !== i))
-                }
-              >
-                <Icon name="close" size={14} />
-              </button>
+              <Button type="button" variant="ghost" size="icon" aria-label="Remove feature" onClick={() => setFeatures((all) => all.filter((_, j) => j !== i))}>
+                <XIcon />
+              </Button>
             </div>
           ))}
           {features.length < MAX_PRODUCT_FEATURES && (
-            <button
-              type="button"
-              className="link-button small"
-              onClick={() => setFeatures((all) => [...all, ""])}
-            >
-              + Add a feature
-            </button>
+            <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setFeatures((all) => [...all, ""])}>
+              <PlusIcon /> Add a feature
+            </Button>
           )}
-        </section>
+        </FormCard>
 
-        <section className="form-section">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={trackInventory}
-              onChange={(e) => setTrackInventory(e.target.checked)}
-            />
-            Track inventory
-          </label>
+        <FormCard title="Inventory and shipping">
+          <div className="flex items-center justify-between gap-6">
+            <div className="space-y-1">
+              <Label htmlFor="product-track">Track inventory</Label>
+              <p className="text-xs text-muted-foreground">
+                Stock is kept in {commerce.label}{hasOptions ? " for each variant (the Stock column above)" : ""}. Orders reduce it automatically, and your site won't sell more than you have.
+              </p>
+            </div>
+            <Switch id="product-track" checked={trackInventory} onCheckedChange={setTrackInventory} />
+          </div>
           {trackInventory && !hasOptions && (
-            <div className="field stock-field">
-              <label htmlFor="product-stock">In stock</label>
-              <input
-                id="product-stock"
-                type="number"
-                step="1"
-                min="0"
-                inputMode="numeric"
-                value={stock}
-                onChange={(e) => setStock(e.target.value)}
-              />
+            <div className="max-w-40 space-y-2">
+              <Label htmlFor="product-stock">In stock</Label>
+              <Input id="product-stock" type="number" step="1" min="0" inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value)} />
             </div>
           )}
-          {trackInventory && (
-            <span className="hint">
-              Stock is kept in Stripe
-              {hasOptions ? " for each variant (the Stock column above)" : ""}.
-              Orders reduce it automatically, and your site won't sell more than
-              you have.
-            </span>
-          )}
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={shippable}
-              onChange={(e) => setShippable(e.target.checked)}
-            />
-            This is a physical product that ships
-          </label>
-        </section>
+          <Separator />
+          <div className="flex items-center justify-between gap-6">
+            <div className="space-y-1">
+              <Label htmlFor="product-ships">Physical product</Label>
+              <p className="text-xs text-muted-foreground">It ships to the customer.</p>
+            </div>
+            <Switch id="product-ships" checked={shippable} onCheckedChange={setShippable} />
+          </div>
+        </FormCard>
 
-        {notice && <p className="hint">{notice}</p>}
-        {error && <p className="notice">{error}</p>}
+        {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
       </div>
     </form>
+  );
+}
+
+function FormCard(props: { title: string; description?: string; children: React.ReactNode }) {
+  return (
+    <Card className="gap-4">
+      <CardHeader>
+        <CardTitle>{props.title}</CardTitle>
+        {props.description && <CardDescription>{props.description}</CardDescription>}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">{props.children}</CardContent>
+    </Card>
   );
 }

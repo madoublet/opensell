@@ -132,4 +132,39 @@ describe("AppsRepo", () => {
       apps.create({ ...bookings, slug: "other", fields: [{ slug: "status", label: "Status", type: "string" }], view: { type: "table" }, tiles: [] }),
     ).rejects.toThrow("reserved");
   });
+
+  it("publishes only the chosen records and fields, never contact details", async () => {
+    const reviews = {
+      slug: "reviews",
+      label: "Reviews",
+      labelSingular: "Review",
+      fields: [
+        { slug: "name", label: "Name", type: "string", required: true },
+        { slug: "email", label: "Email", type: "string", widget: "email" },
+        { slug: "product", label: "Product", type: "string", widget: "product" },
+        { slug: "rating", label: "Rating", type: "select", options: ["1", "2", "3", "4", "5"] },
+        { slug: "body", label: "Review", type: "text" },
+        { slug: "approval", label: "Approval", type: "select", options: ["Pending", "Approved"] },
+      ],
+      view: { type: "kanban", groupBy: "approval", titleField: "name" },
+    };
+    await expect(apps.create({ ...reviews, publish: { fields: ["name", "email"] } })).rejects.toThrow(/never shown on the website/);
+    await apps.create(reviews);
+    expect(await apps.publicCollections()).toEqual({}); // private until it publishes
+
+    await expect(apps.createRecord("reviews", { name: "A", product: "not-a-product" })).rejects.toThrow();
+    await apps.createRecord("reviews", { name: "Ana", email: "ana@example.com", product: "prod_a", rating: "5", body: "Great", approval: "Approved" });
+    await apps.createRecord("reviews", { name: "Bo", email: "bo@example.com", product: "prod_a", rating: "1", body: "Spam", approval: "Pending" });
+    const archived = await apps.createRecord("reviews", { name: "Cy", product: "prod_a", rating: "4", approval: "Approved" });
+    await apps.archiveRecords("reviews", { ids: [archived.id] });
+
+    await apps.update("reviews", { publish: { fields: ["name", "product", "rating", "body"], where: [{ field: "approval", equals: "Approved" }], sort: "newest", limit: 200 } });
+    const { reviews: published } = await apps.publicCollections();
+    expect(published!.fields.map((f) => f.slug)).toEqual(["name", "product", "rating", "body"]);
+    expect(published!.records.map((r) => r.values)).toEqual([{ name: "Ana", product: "prod_a", rating: "5", body: "Great" }]);
+    expect(JSON.stringify(published)).not.toContain("@example.com");
+
+    await apps.update("reviews", { publish: null });
+    expect(await apps.publicCollections()).toEqual({});
+  });
 });

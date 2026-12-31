@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { Icon } from "./icons.tsx";
+import { useState } from "react";
+import { ExternalLinkIcon, Loader2Icon, XIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 type Device = "desktop" | "tablet" | "phone";
 const widths: Record<Device, string> = { desktop: "100%", tablet: "820px", phone: "390px" };
@@ -14,54 +18,55 @@ export function SitePreview(props: {
   onApply?: () => void; // shows "Use this theme" when given
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [device, setDevice] = useState<Device>("desktop");
   const [loading, setLoading] = useState(true);
   const src = props.theme ? `${props.siteUrl}/?os_theme=${encodeURIComponent(props.theme.id)}` : props.siteUrl;
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
   return (
-    <dialog ref={dialog} className="site-preview" onClose={props.onClose} aria-label="Website preview">
-      <header className="site-preview__bar">
-        <div className="site-preview__title">
-          <strong>{props.theme ? `Previewing ${props.theme.name}` : "Your website"}</strong>
-          <span className="muted">{props.theme ? "Not applied yet. Your live site is unchanged." : props.siteUrl}</span>
+    <Dialog open onOpenChange={(o) => !o && props.onClose()}>
+      <DialogContent showCloseButton={false} className="flex h-dvh w-screen max-w-none flex-col gap-0 rounded-none border-0 bg-frame p-0 sm:max-w-none">
+        <header className="flex items-center justify-between gap-4 border-b bg-background px-4 py-3">
+          <div className="min-w-0">
+            <DialogTitle className="text-sm">{props.theme ? `Previewing ${props.theme.name}` : "Your website"}</DialogTitle>
+            <DialogDescription className="truncate text-xs">{props.theme ? "Not applied yet. Your live site is unchanged." : props.siteUrl}</DialogDescription>
+          </div>
+          <ToggleGroup type="single" variant="outline" size="sm" value={device} onValueChange={(v) => v && setDevice(v as Device)} aria-label="Screen size" className="max-[700px]:hidden">
+            {(["desktop", "tablet", "phone"] as Device[]).map((d) => (
+              <ToggleGroupItem key={d} value={d} className="px-3">
+                {d[0]!.toUpperCase() + d.slice(1)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <div className="flex items-center gap-2">
+            {props.onApply && (
+              <Button size="sm" onClick={props.onApply}>
+                Use this theme
+              </Button>
+            )}
+            <ButtonGroup>
+              <Button variant="outline" size="icon-sm" asChild>
+                <a href={src} target="_blank" rel="noreferrer" title="Open in a new tab" aria-label="Open in a new tab">
+                  <ExternalLinkIcon />
+                </a>
+              </Button>
+              <Button variant="outline" size="icon-sm" onClick={props.onClose} aria-label="Close preview">
+                <XIcon />
+              </Button>
+            </ButtonGroup>
+          </div>
+        </header>
+        <div className="relative flex flex-1 justify-center overflow-auto p-4">
+          {loading && <Loader2Icon className="absolute top-1/2 left-1/2 size-5 -translate-1/2 animate-spin text-muted-foreground" aria-label="Loading" />}
+          <iframe
+            key={src}
+            src={src}
+            title="Website preview"
+            className="h-full max-w-full rounded-xl border bg-white shadow-2xl transition-[width] duration-300"
+            style={{ width: widths[device] }}
+            onLoad={() => setLoading(false)}
+          />
         </div>
-        <div className="site-preview__devices" role="radiogroup" aria-label="Screen size">
-          {(["desktop", "tablet", "phone"] as Device[]).map((d) => (
-            <button key={d} type="button" role="radio" aria-checked={device === d} className={device === d ? "is-on" : ""} onClick={() => setDevice(d)}>
-              {d[0]!.toUpperCase() + d.slice(1)}
-            </button>
-          ))}
-        </div>
-        <div className="site-preview__actions">
-          <a className="icon-button" href={src} target="_blank" rel="noreferrer" title="Open in a new tab" aria-label="Open in a new tab">
-            <Icon name="external" />
-          </a>
-          {props.onApply && (
-            <button className="primary" onClick={props.onApply}>
-              Use this theme
-            </button>
-          )}
-          <button className="icon-button" onClick={() => dialog.current?.close()} aria-label="Close preview">
-            <Icon name="close" />
-          </button>
-        </div>
-      </header>
-      <div className="site-preview__stage">
-        {loading && <span className="spinner site-preview__spinner" aria-label="Loading" />}
-        <iframe
-          key={src}
-          src={src}
-          title="Website preview"
-          className={`site-preview__frame site-preview__frame--${device}`}
-          style={{ width: widths[device] }}
-          onLoad={() => setLoading(false)}
-        />
-      </div>
-    </dialog>
+      </DialogContent>
+    </Dialog>
   );
 }

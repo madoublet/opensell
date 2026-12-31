@@ -1,7 +1,8 @@
 /**
- * Commerce provider contract. Stripe is the system of record for products,
- * prices and orders; Open Sell reads and writes through this interface and
- * never owns that data itself.
+ * Commerce provider contract. The store's payment provider (Stripe or Square) is the system of
+ * record for products, prices, customers and orders; Open Sell reads and writes through this
+ * interface and never owns that data itself. Ids are the provider's own (a variant's `priceId`
+ * is a Stripe price or a Square item variation).
  */
 /**
  * Variants (sizes, colours…) on top of plain Stripe: each variant is its own price on the
@@ -114,10 +115,24 @@ export interface Order {
   customerId: string | null; // the provider's customer, when the order has one
   customerEmail: string | null;
   customerName: string | null;
-  lineItems: { description: string; quantity: number; amountTotal: number }[];
+  lineItems: { description: string; quantity: number; amountTotal: number; productId: string | null; priceId: string | null }[];
   paymentStatus: string; // "paid", "unpaid", "no_payment_required"
   mode: string; // "payment" (one-off) or "subscription"
   dashboardUrl: string; // the payment (or session) in the provider's dashboard
+  number?: string; // the short order number on the receipt (Open Sell's, or the session id's last 8)
+  shippedAt?: Date | null; // marked as shipped by the merchant
+  trackingUrl?: string | null; // the carrier's tracking page, shown to the shopper
+  shippingAddress?: ShippingAddress | null; // collected at checkout when the store ships to the buyer's country
+}
+
+export interface ShippingAddress {
+  name: string;
+  line1: string | null;
+  line2: string | null;
+  city: string | null;
+  state: string | null;
+  postalCode: string | null;
+  country: string | null; // ISO code, e.g. "US"
 }
 
 /**
@@ -161,8 +176,80 @@ export interface Subscription {
   dashboardUrl: string;
 }
 
+/** Money and customer figures for the dashboard over a period (see CommerceProvider.stats). */
+export interface CommerceStats {
+  currency: string;
+  fees: number; // processing fees, minor units
+  refunds: number; // refunded to customers, minor units
+  net: number; // gross charges minus refunds and fees
+  balance: { available: number; pending: number }; // pending is on its way to the next payouts
+  subscriptions: { active: number; mrr: number; canceled: number }; // canceled within the period
+  newCustomers: number;
+  newOptIns: number; // new customers who agreed to marketing email
+}
+
+/**
+ * A discount code shoppers type at checkout. In Stripe it's a promotion code (the code, its limits)
+ * on a coupon (what it takes off).
+ */
+export interface Discount {
+  id: string; // the promotion code's id
+  code: string;
+  active: boolean;
+  percentOff: number | null;
+  amountOff: number | null; // minor units, with currency
+  currency: string | null;
+  duration: "once" | "repeating" | "forever"; // for subscriptions: first payment, some months, or every payment
+  durationInMonths: number | null;
+  productIds: string[] | null; // only these products; null for everything
+  maxRedemptions: number | null;
+  timesRedeemed: number;
+  expiresAt: string | null;
+  minimumAmount: number | null; // minor units, in `currency` (or the store's)
+  firstTimeOnly: boolean;
+  createdAt: string;
+}
+
+export interface NewDiscount {
+  code: string;
+  percentOff?: number;
+  amountOff?: number;
+  currency?: string;
+  duration?: Discount["duration"];
+  durationInMonths?: number;
+  productIds?: string[];
+  maxRedemptions?: number;
+  expiresAt?: string;
+  minimumAmount?: number;
+  firstTimeOnly?: boolean;
+}
+
+/** Codes shoppers can type: letters, digits, dashes and underscores. Stripe treats them case-insensitively. */
+export const DISCOUNT_CODE = /^[A-Za-z0-9_-]{3,40}$/;
+
+/**
+ * What a provider can do, so Open Sell only offers what works with it (Square has no shopper
+ * discount codes at its checkout, no subscriptions through payment links, no balance API).
+ */
+export interface CommerceCapabilities {
+  subscriptions: boolean;
+  /** Shoppers type discount codes at checkout (Discounts screen, create_discount). */
+  discountCodes: boolean;
+  /** Shoppers abroad pay in their own currency (Stripe Adaptive Pricing). */
+  localCurrency: boolean;
+  /** Checkout can be limited to the countries the store ships to. */
+  shippingCountries: boolean;
+  /** The provider reports an account balance (available, pending). */
+  balance: boolean;
+  /** Most characters all of a product's features may take together (null: only the per-feature limit). */
+  featureChars: number | null;
+}
+
 export interface CommerceProvider {
   readonly name: string;
+  /** The provider's name as merchants know it ("Stripe", "Square"). */
+  readonly label: string;
+  readonly capabilities: CommerceCapabilities;
   listProducts(): Promise<Product[]>;
   createProduct(input: NewProduct): Promise<Product>;
   updateProduct(id: string, input: ProductUpdate): Promise<Product>;
@@ -187,6 +274,8 @@ export interface CommerceProvider {
   /** Completed orders placed with this email, whichever customer record they belong to. Newest first. */
   listOrdersByEmail(email: string): Promise<Order[]>;
   listCustomerSubscriptions(customerId: string): Promise<Subscription[]>;
+  /** Money, subscription and customer figures since a date, for the dashboard. */
+  stats(since: Date): Promise<CommerceStats>;
   /** Sets units on hand for one sellable price (a variant, or a product's price). */
   setStock(priceId: string, stock: number | null): Promise<void>;
   /**
@@ -194,4 +283,11 @@ export interface CommerceProvider {
    * calling it again (webhook and polling both) does nothing. Returns whether it applied.
    */
   applyOrderToStock(orderId: string): Promise<boolean>;
+  /** Marks an order shipped (with an optional https tracking link), or not shipped with null. Shoppers see it on "find your order". */
+  setOrderShipping(orderId: string, shipping: { trackingUrl: string | null } | null): Promise<Order>;
+  /** Discount codes, newest first (active and turned off). */
+  listDiscounts(): Promise<Discount[]>;
+  createDiscount(input: NewDiscount): Promise<Discount>;
+  /** Turns a code off (shoppers can no longer use it) or back on. Stripe never deletes used codes. */
+  setDiscountActive(id: string, active: boolean): Promise<Discount>;
 }

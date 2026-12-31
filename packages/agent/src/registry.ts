@@ -39,7 +39,7 @@ export function createProvider(env: Record<string, string | undefined>): ModelPr
         headers: { "X-Title": "Open Sell" },
       });
     case "openai-compatible": // Ollama, LM Studio, vLLM, …
-      if (!env.AI_BASE_URL || !env.AI_MODEL) throw new Error("Set AI_BASE_URL and AI_MODEL for the openai-compatible provider");
+      if (!env.AI_BASE_URL || !env.AI_MODEL) throw new Error("Set the model server's address and model in Settings → Keys");
       return new OpenAICompatibleProvider({ name, baseUrl: env.AI_BASE_URL, apiKey: env.AI_API_KEY ?? "none", model: env.AI_MODEL });
     default:
       throw new Error(`Unknown AI_PROVIDER "${name}". Supported: anthropic, openrouter, openai-compatible`);

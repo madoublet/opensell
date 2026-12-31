@@ -35,7 +35,11 @@ export function Markdown({ text }: { text: string }) {
 
     const heading = /^#{1,4}\s+(.*)$/.exec(line);
     if (heading) {
-      blocks.push(<p key={blocks.length} className="md-heading">{inline(heading[1]!)}</p>);
+      blocks.push(
+        <p key={blocks.length} className="font-semibold">
+          {inline(heading[1]!)}
+        </p>,
+      );
       i++;
       continue;
     }
@@ -52,7 +56,11 @@ export function Markdown({ text }: { text: string }) {
     );
   }
 
-  return <div className="md">{blocks}</div>;
+  return (
+    <div className="space-y-2 [&_a]:underline [&_a]:underline-offset-2 [&_a]:[overflow-wrap:anywhere] [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_li+li]:mt-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5">
+      {blocks}
+    </div>
+  );
 }
 
 const INLINE = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\)|https?:\/\/[^\s)]+|\*[^*\s][^*]*\*)/g;
